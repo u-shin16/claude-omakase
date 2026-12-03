@@ -5,7 +5,7 @@ import type { Info } from '../types'
 const info = { plugin: 'omakase', key: 'info' } as const
 const shown = { plugin: 'omakase', key: 'shown' } as const
 
-const BAR_WIDTH = 30
+const BAR_WIDTH = 24
 const TICK_MS = 40 // 表示の更新間隔
 const CREEP_MS = 120 // 道具を使っていない間（考え中）に、次の区切りへ向けて1%進める間隔
 const TOOL = 'mcp__omakase__progress'
@@ -91,6 +91,20 @@ async function saveUsage($: any) {
 
 // いま使っている道具から、「いまの作業」を短い言葉にする（モデルの返事を待たずに、その場で作る）
 const short = (t: string, n = 22): string => (t.length > n ? `${t.slice(0, n - 1)}…` : t)
+// 表示の幅（全角は2）で切る。作業名が長くて折り返すと、×ボタンの位置が上下に動くため
+const fit = (t: string, max = 28): string => {
+  let width = 0
+  let out = ''
+  for (const ch of t.replace(/\s+/g, ' ')) {
+    const cw = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/.test(ch) ? 2 : 1
+    if (width + cw > max - 1) {
+      return `${out}…`
+    }
+    width += cw
+    out += ch
+  }
+  return out
+}
 const base = (path: unknown): string => String(path ?? '').split('/').pop() || ''
 
 function labelOf(tool: string, input: Record<string, unknown>): string {
@@ -384,7 +398,7 @@ export const register: Register = (on) => {
           {w('work')}{cur.model ? ` [${cur.model}]` : ''}{' '}
           <Text backgroundColor="#3fb950">{' '.repeat(filled)}</Text>
           <Text backgroundColor="#3a3f47">{' '.repeat(BAR_WIDTH - filled)}</Text> {pct}%
-          {cur.now ? `  ${cur.now}` : ''}
+          {cur.now ? `  ${fit(cur.now)}` : ''}
         </Text>
         <Button key="close" label="✗" onPress={() => closeBar($)}>
           <Text backgroundColor="#3a3f47"> ✗ </Text>
