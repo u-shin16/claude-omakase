@@ -82,30 +82,50 @@ def load_usage():
         return None
 
 
+WINDOW_HOURS = {"five_hour": 5, "seven_day": 24 * 7}
+
+
+def projected(w):
+    """いまのペースが続いたとき、リセットまでに何%に達するか。経過が短すぎて分からなければ None"""
+    try:
+        reset = datetime.fromisoformat(w["resetsAt"].replace("Z", "+00:00")).timestamp()
+        length = WINDOW_HOURS[w["kind"]] * 3600
+        elapsed = 1 - (reset - datetime.now().timestamp()) / length
+        if elapsed < 0.1:  # 始まったばかりは、ペースを当てにしない
+            return None
+        return float(w["percentUsed"]) / min(elapsed, 1.0)
+    except Exception:
+        return None
+
+
 def usage_context(windows) -> str:
-    """残りの使用量を見て、どのモデルまで使ってよいかをSonnetに伝える文（読める人だけ）"""
+    """利用制限に引っかからないことが一番の目的。使用率と、いまのペースの両方から、使ってよいモデルを決めて伝える"""
     if not windows:
         return ""
-    parts = []
+    parts, worst = [], 0.0
     for w in windows:
+        used = float(w.get("percentUsed", 0))
+        pj = projected(w)
         t = ""
         try:
             t = "、" + datetime.fromisoformat(w["resetsAt"].replace("Z", "+00:00")).astimezone().strftime("%m/%d %H:%M") + "にリセット"
         except Exception:
             pass
-        parts.append(f"{WINDOW_NAMES[w['kind']]}は{w['percentUsed']:g}%使用{t}")
-    m = max(float(w.get("percentUsed", 0)) for w in windows)
-    if m < 50:
-        rule = "余裕があるので、ふだんどおりに選ぶ。"
-    elif m < 80:
-        rule = "半分を超えているので、Opusは本当に難しい作業だけにする。"
-    elif m < 95:
-        rule = ("残りが少ないので、Opusは使わない。難しい作業もSonnetで進め、読む量の多い作業はHaikuに渡す。"
+        extra = f"、このペースならリセットまでに約{min(pj, 999):.0f}%" if pj is not None else ""
+        parts.append(f"{WINDOW_NAMES[w['kind']]}は{used:g}%使用{t}{extra}")
+        # 厳しさ：いまの使用率と、このペースでの見込みの高いほう（見込みは、すでに3割以上使っているときだけ当てにする）
+        worst = max(worst, used, pj if (pj is not None and used >= 30) else 0)
+    if worst < 50:
+        rule = "余裕があるので、ふだんどおりに選ぶ。ただしOpusは、Sonnetでは難しいときだけ。"
+    elif worst < 80:
+        rule = "このままだと制限に近づくので、Opusは本当に難しい作業だけにする。読む量の多い作業はHaikuに渡す。"
+    elif worst < 100:
+        rule = ("制限に引っかかりそうなので、Opusは使わない。難しい作業もSonnetで進め、読む量の多い作業はHaikuに渡す。"
                 "Opusが必要そうなときは、使用量が高いので使わなかった、とユーザーに一言伝える。")
     else:
-        rule = ("使い切りそうなので、Opusは使わず、調べものはHaikuに渡し、返事は短くする。"
+        rule = ("制限に達しそうなので、Opusは使わず、調べものはHaikuに渡し、返事は短くする。"
                 "大きな作業は、始める前にユーザーに確認する。")
-    return "\n【残りの使用量】" + "、".join(parts) + "。" + rule
+    return "\n【残りの使用量（一番の目的は、利用制限に引っかからないこと）】" + "、".join(parts) + "。" + rule
 
 
 def setup_context() -> str:
