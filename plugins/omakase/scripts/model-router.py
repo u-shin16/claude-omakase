@@ -260,6 +260,18 @@ def set_plan_cli(arg: str) -> None:
     print(f"プランを {PLANS[arg]['label']} に設定しました")
 
 
+CHAT_RE = re.compile(
+    r"(こんにちは|こんにちわ|こんばんは|おはよう(ございます)?|おつかれ(さま)?(です)?|ありがとう(ございます)?|ありがと|"
+    r"了解(です)?|りょうかい|ok|okay|はい|うん|いいね|なるほど|すごい|わかった|わかりました|よろしく(お願いします)?|やあ|hi|hello|thanks?)",
+    re.I)
+
+
+def is_chitchat(prompt: str) -> bool:
+    """挨拶・相づちだけの一言。判定にも指示にも使用量を使わない"""
+    t = re.sub(r"[\s、。．，,.!！?？〜~ー…w笑]+", "", prompt)
+    return 0 < len(t) <= 20 and CHAT_RE.fullmatch(t) is not None
+
+
 def main() -> None:
     if len(sys.argv) >= 3 and sys.argv[1] == "--set-plan":
         set_plan_cli(sys.argv[2].lower())
@@ -282,6 +294,8 @@ def main() -> None:
     cfg = load_config()
     if not cfg["enabled"]:
         return
+    if is_chitchat(prompt):
+        return  # 挨拶・相づちは何も足さない（使用量の節約。バーも出さない）
     cur = current_model(data.get("session_id")) or last_model_in(data.get("transcript_path"))
     if cur and "sonnet" not in cur.lower():
         # Sonnet以外を自分で選んでいるときは、そのモデルに全部任せる（振り分けしない）
