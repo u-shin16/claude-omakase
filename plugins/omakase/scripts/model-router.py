@@ -260,6 +260,13 @@ def set_plan_cli(arg: str) -> None:
     print(f"プランを {PLANS[arg]['label']} に設定しました")
 
 
+SKILL_CONTEXT = (
+    "【スキル・コマンドの作業】手順はファイルで決まっているので、モデルは選び直さない。部下にも渡さず、Sonnetのまま自分で作業する。"
+    "1行目に「Sonnetで作業します。」と書き、そのあと progress ツールを1回だけ呼んでバーを出す"
+    "（steps＝これから使う道具の予定の回数、model＝Sonnet、now＝これから何をするか）。"
+    "呼んだあとは、道具を使うたびにバーが自動で進むので、何度も呼ばない。"
+)
+
 CHAT_RE = re.compile(
     r"(こんにちは|こんにちわ|こんばんは|おはよう(ございます)?|おつかれ(さま)?(です)?|ありがとう(ございます)?|ありがと|"
     r"了解(です)?|りょうかい|ok|okay|はい|うん|いいね|なるほど|すごい|わかった|わかりました|よろしく(お願いします)?|やあ|hi|hello|thanks?)",
@@ -282,9 +289,15 @@ def main() -> None:
         return
     prompt = data.get("prompt") or ""
     mark_turn_start(data.get("session_id"))
-    if not prompt.strip() or prompt.lstrip().startswith("/"):
-        return  # スラッシュコマンドは判定しない
-    if prompt.lstrip().startswith("<"):
+    if not prompt.strip():
+        return
+    head = prompt.lstrip()
+    if head.startswith("/") or head.startswith("<command-message>") or head.startswith("<command-name>"):
+        # スキル・スラッシュコマンド：手順がファイルで決まっているので、モデルは選ばずSonnetのまま作業する。バーは出す
+        if load_config()["enabled"]:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": SKILL_CONTEXT}}, ensure_ascii=False))
+        return
+    if head.startswith("<"):
         return  # 部下の報告・完了の知らせ・IDEの通知など、自動で届くメッセージは依頼ではない
 
     reply = handle_command(prompt)
