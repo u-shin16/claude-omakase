@@ -19,16 +19,28 @@ def pretty(model: str) -> str:
     return model
 
 
-def is_ja() -> bool:
+def load_cfg() -> dict:
     try:
-        lang = json.loads((Path.home() / ".claude" / "omakase" / "config.json").read_text()).get("lang") or ""
+        return json.loads((Path.home() / ".claude" / "omakase" / "config.json").read_text())
     except Exception:
-        lang = ""
+        return {}
+
+
+CFG = load_cfg()
+WORDS = CFG.get("words") or {}
+
+
+def word(key: str, default: str) -> str:
+    return str(WORDS.get(key) or default)
+
+
+def is_ja() -> bool:
+    lang = CFG.get("lang") or ""
     return lang == "" or lang.startswith("日本") or lang.lower().startswith("ja")
 
 
 JA = is_ja()
-APPROX = "約" if JA else "~"
+APPROX = "約" if JA else word("approx", "~")
 
 
 def fmt(t: int) -> str:
@@ -80,7 +92,7 @@ def main() -> None:
     body = {}
     count(main_path, since, body)
     if body:
-        parts.append(("本体 " if JA else "Main ") + "・".join(f"{pretty(m)}（{APPROX}{fmt(t)}）" for m, t in body.items()))
+        parts.append(("本体 " if JA else word("main", "Main") + " ") + "・".join(f"{pretty(m)}（{APPROX}{fmt(t)}）" for m, t in body.items()))
 
     sub_dir = main_path.with_suffix("") / "subagents"
     running = False
@@ -90,7 +102,7 @@ def main() -> None:
             count(f, since, c)
             if not c:
                 continue
-            name = "部下" if JA else "Worker"
+            name = "部下" if JA else word("worker", "Worker")
             try:
                 meta = json.loads(f.with_suffix(".meta.json").read_text())
                 name = meta.get("agentType") or name
@@ -102,9 +114,9 @@ def main() -> None:
 
     if not parts:
         return
-    msg = ("[使ったモデル] " if JA else "[Models used] ") + " ／ ".join(parts)
+    msg = ("[使ったモデル] " if JA else "[" + word("models_used", "Models used") + "] ") + " ／ ".join(parts)
     if running:
-        msg += "（部下はまだ作業中）" if JA else " (workers still running)"
+        msg += "（部下はまだ作業中）" if JA else " (" + word("running", "workers still running") + ")"
     print(json.dumps({"systemMessage": msg}, ensure_ascii=False))
 
 

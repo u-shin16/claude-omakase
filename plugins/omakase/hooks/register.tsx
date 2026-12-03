@@ -22,7 +22,25 @@ let creepAcc = 0
 let mainTurn = '' // 本体（部下ではない）の、いまのターンの id
 let dismissed = false // ×で閉じたか（次の本体のターンまで、出し直さない）
 let ja = true // 画面の言葉：日本語か、それ以外（英語）か
-const tr = (j: string, en: string): string => (ja ? j : en)
+// 画面の固定の言葉。日本語と英語は内蔵。ほかの言語は、導入時に選んだ言語の訳（config.json の words）を使う
+const JA_WORDS: Record<string, string> = {
+  work: '作業', done: '完了', reading: '読んでいる：{}', editing: '書き換えている：{}', searching: '探している',
+  researching: '調べている', delegating: '部下に任せている', git: 'Gitを操作している', script: 'スクリプトを動かしている',
+  fetch: 'ネットから取っている', check: '中身を確認している', command: 'コマンドを動かしている',
+  matome: 'まとめときやを操作している', external: '外部のツールを使っている', using: '{}を使っている', shown: 'バーを出しました（予定{}回）',
+}
+const EN_WORDS: Record<string, string> = {
+  work: 'Work', done: 'Done', reading: 'Reading: {}', editing: 'Editing: {}', searching: 'Searching',
+  researching: 'Researching', delegating: 'Delegating', git: 'Running git', script: 'Running a script',
+  fetch: 'Fetching from the web', check: 'Checking contents', command: 'Running a command',
+  matome: 'Using Matometokiya', external: 'Using an external tool', using: 'Using {}', shown: 'Progress bar shown ({} steps planned)',
+}
+let words: Record<string, string> | null = null // 日本語・英語以外の言語の訳
+const w = (key: string, arg = ''): string => {
+  const table = ja ? JA_WORDS : EN_WORDS
+  const text = (!ja && words && typeof words[key] === 'string' && words[key]) || table[key] || key
+  return text.replace('{}', arg)
+}
 let finished = false // 前のターンが終わって、バーが100%になっているか
 
 async function put($: any, value: Info | null) {
@@ -74,35 +92,35 @@ const base = (path: unknown): string => String(path ?? '').split('/').pop() || '
 function labelOf(tool: string, input: Record<string, unknown>): string {
   switch (tool) {
     case 'Read':
-      return short(tr(`読んでいる：${base(input.file_path)}`, `Reading: ${base(input.file_path)}`))
+      return short(w('reading', base(input.file_path)))
     case 'Edit':
     case 'Write':
     case 'NotebookEdit':
-      return short(tr(`書き換えている：${base(input.file_path)}`, `Editing: ${base(input.file_path)}`))
+      return short(w('editing', base(input.file_path)))
     case 'Grep':
     case 'Glob':
-      return tr('探している', 'Searching')
+      return w('searching')
     case 'WebFetch':
     case 'WebSearch':
-      return tr('調べている', 'Researching')
+      return w('researching')
     case 'Agent':
-      return short(typeof input.description === 'string' && input.description ? input.description : tr('部下に任せている', 'Delegating'))
+      return short(typeof input.description === 'string' && input.description ? input.description : w('delegating'))
     case 'Bash': {
       // モデルが付けた短い説明があれば、それを使う。なければ、コマンドの種類から
       if (typeof input.description === 'string' && input.description) {
         return short(input.description)
       }
       const cmd = String(input.command ?? '').trim().split(/\s+/)[0]
-      if (cmd === 'git') return tr('Gitを操作している', 'Running git')
-      if (/^python3?$|^node$|^sh$|^bash$/.test(cmd)) return tr('スクリプトを動かしている', 'Running a script')
-      if (cmd === 'curl') return tr('ネットから取っている', 'Fetching from the web')
-      if (/^(ls|cat|head|tail|grep|find|sed|awk)$/.test(cmd)) return tr('中身を確認している', 'Checking contents')
-      return tr('コマンドを動かしている', 'Running a command')
+      if (cmd === 'git') return w('git')
+      if (/^python3?$|^node$|^sh$|^bash$/.test(cmd)) return w('script')
+      if (cmd === 'curl') return w('fetch')
+      if (/^(ls|cat|head|tail|grep|find|sed|awk)$/.test(cmd)) return w('check')
+      return w('command')
     }
     default:
-      if (tool.startsWith('mcp__matometokiya')) return tr('まとめときやを操作している', 'Using Matometokiya')
-      if (tool.startsWith('mcp__')) return tr('外部のツールを使っている', 'Using an external tool')
-      return short(tr(`${tool}を使っている`, `Using ${tool}`))
+      if (tool.startsWith('mcp__matometokiya')) return w('matome')
+      if (tool.startsWith('mcp__')) return w('external')
+      return short(w('using', tool))
   }
 }
 
@@ -164,6 +182,8 @@ export const register: Register = (on) => {
       const text = await $.fs.read(`${home}/.claude/omakase/config.json`)
       const lang = String(JSON.parse(String(text)).lang ?? '')
       ja = lang === '' || lang.startsWith('日本') || lang.toLowerCase().startsWith('ja')
+      const saved = JSON.parse(String(text)).words
+      words = saved && typeof saved === 'object' ? saved : null
     } catch {
       // 読めなければ、そのまま
     }
@@ -213,7 +233,7 @@ export const register: Register = (on) => {
       model: typeof e.model === 'string' && e.model ? e.model : cache ? cache.model : '',
       now: typeof e.now === 'string' && e.now ? e.now : cache ? cache.now : '',
     })
-    return { result: tr(`バーを出しました（予定${steps}回）`, `Progress bar shown (${steps} steps planned)`) }
+    return { result: w('shown', String(steps)) }
   })
 
   // 返事が流れてくる途中で見つけて、すぐにバーを出す（返事や部下への依頼文が書き終わるのを待たない）
@@ -313,7 +333,7 @@ export const register: Register = (on) => {
     // 部下の作業が終わっただけでは、100%にしない。本体のターンが終わったときだけ
     if (e.turnId === mainTurn && cache !== null && cache.target !== null) {
       finished = true
-      await put($, { ...cache, target: 100, now: tr('完了', 'Done') })
+      await put($, { ...cache, target: 100, now: w('done') })
     }
     return next(e)
   })
@@ -347,7 +367,7 @@ export const register: Register = (on) => {
     return (
       <Box justifyContent="space-between">
         <Text>
-          {tr('作業', 'Work')}{cur.model ? ` [${cur.model}]` : ''}{' '}
+          {w('work')}{cur.model ? ` [${cur.model}]` : ''}{' '}
           <Text backgroundColor="#3fb950">{' '.repeat(filled)}</Text>
           <Text backgroundColor="#3a3f47">{' '.repeat(BAR_WIDTH - filled)}</Text> {pct}%
           {cur.now ? `  ${cur.now}` : ''}

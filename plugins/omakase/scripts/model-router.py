@@ -130,10 +130,42 @@ def usage_context(windows) -> str:
 
 def lang_note(cfg: dict) -> str:
     lang = cfg.get("lang") or ""
-    if not lang or lang == "日本語":
+    if not lang or lang.startswith("日本") or lang.lower().startswith("ja"):
         return ""
-    return (f"\n【言語】ユーザーが選んだ言語は「{lang}」。返事・1行目（モデル名を含む1行。例：Working with Sonnet.）・「やること」・"
-            f"progress の now・報告は、すべて{lang}で書く。progress ツールを呼ぶときは lang=\"en\" も渡す（バーの固定の言葉が英語になる）。")
+    base = (f"\n【言語】ユーザーが選んだ言語は「{lang}」。返事・1行目（モデル名を含む1行。例：Working with Sonnet.）・「やること」・"
+            f"progress の now・報告は、すべて{lang}で書く。")
+    if lang.lower().startswith("en"):
+        return base + "progress ツールを呼ぶときは lang=\"en\" も渡す。"
+    me = str(Path(__file__).resolve())
+    note = base + "progress ツールを呼ぶときは lang=\"other\" も渡す。"
+    if not cfg.get("words"):
+        note += (f"画面の固定の言葉の訳がまだ無い。この依頼に答える前に、次のJSONの値を{lang}に訳し（キーと{{}}はそのまま）、"
+                 f"Bashで python3 \"{me}\" --set-words '<JSON>' を実行して保存する：{json.dumps(WORDS_TEMPLATE, ensure_ascii=False)}")
+    return note
+
+
+WORDS_TEMPLATE = {
+    "work": "Work", "done": "Done", "reading": "Reading: {}", "editing": "Editing: {}", "searching": "Searching",
+    "researching": "Researching", "delegating": "Delegating", "git": "Running git", "script": "Running a script",
+    "fetch": "Fetching from the web", "check": "Checking contents", "command": "Running a command",
+    "matome": "Using Matometokiya", "external": "Using an external tool", "using": "Using {}",
+    "shown": "Progress bar shown ({} steps planned)", "models_used": "Models used", "main": "Main",
+    "worker": "Worker", "running": "workers still running", "approx": "~",
+}
+
+
+def set_words_cli(arg: str) -> None:
+    """日本語・英語以外の言語の、画面の固定の言葉（訳）を保存する"""
+    try:
+        d = json.loads(arg)
+        d = {k: str(v) for k, v in d.items() if k in WORDS_TEMPLATE}
+    except Exception:
+        print("JSONが読めません")
+        return
+    cfg = load_config()
+    cfg["words"] = d
+    save_config(cfg)
+    print(f"画面の言葉を {len(d)} 個保存しました")
 
 
 def set_lang_cli(arg: str) -> None:
@@ -152,6 +184,9 @@ def setup_context(cfg: dict) -> str:
             "【初回設定・1つ目：言語】この依頼に答える前に、AskUserQuestion で、まず言語だけを聞くこと。"
             "質問文は英語で「Your language?」。選択肢は 日本語／English／Other（自由入力。入力された言語名を使う）。プランはまだ聞かない。"
             f"答えをもらったら Bash で python3 \"{me}\" --set-lang 日本語（English や入力された言語名）を実行して保存する。"
+            ""
+            "日本語・English以外の言語（Other）を選ばれたときは、続けて、画面の固定の言葉をその言語に訳して保存する："
+            f"python3 \"{me}\" --set-words '<JSON>'。JSONのキーと英語の元の言葉は次のとおり（キーはそのまま、値だけをその言語に訳す。{{}}はそのまま残す）：{json.dumps(WORDS_TEMPLATE, ensure_ascii=False)}。"
             "保存できたら、そのあとは選んだ言語ですべて書く。続けて、その言語で次の【プラン】を聞く（質問文も選択肢の説明もその言語に翻訳する）。\n"
             + plan_ask(me)
         )
@@ -313,6 +348,9 @@ def is_chitchat(prompt: str) -> bool:
 
 
 def main() -> None:
+    if len(sys.argv) >= 3 and sys.argv[1] == "--set-words":
+        set_words_cli(sys.argv[2])
+        return
     if len(sys.argv) >= 3 and sys.argv[1] == "--set-lang":
         set_lang_cli(sys.argv[2])
         return
