@@ -130,7 +130,7 @@ function startTicker($: any) {
       }
       let moved = now
       if (now < cur.target) {
-        moved = now + 1
+        moved = Math.min(cur.target, now + (finished ? 2 : 1)) // 終わったあとは少し速く、でも飛ばさず追いつく
         creepAcc = 0
       } else if (now > cur.target) {
         return // バーは戻さない
@@ -297,9 +297,7 @@ export const register: Register = (on) => {
     // 部下の作業が終わっただけでは、100%にしない。本体のターンが終わったときだけ
     if (e.turnId === mainTurn && cache !== null && cache.target !== null) {
       finished = true
-      now = 100
       await put($, { ...cache, target: 100, now: '完了' })
-      await $.state.set(shown, 100)
     }
     return next(e)
   })
@@ -327,7 +325,7 @@ export const register: Register = (on) => {
     }
     const { Box, Text, Button } = $.ui.resolve(e)
     const { value: shownNow = 0 } = await $.state.get(shown)
-    const pct = cur.now === '完了' ? 100 : shownNow
+    const pct = shownNow
     const filled = Math.round((pct / 100) * BAR_WIDTH)
     // 文字ではなく背景色で塗るので、ブロック同士のすき間が出ず、つながった1本のバーになる
     return (
