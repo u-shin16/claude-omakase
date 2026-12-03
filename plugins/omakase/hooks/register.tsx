@@ -7,7 +7,7 @@ const shown = { plugin: 'omakase', key: 'shown' } as const
 
 const BAR_WIDTH = 30
 const TICK_MS = 40 // 表示の更新間隔
-const CREEP_MS = 300 // 道具を使っていない間（考え中）に、次の区切りへ向けて1%進める間隔
+const CREEP_MS = 120 // 道具を使っていない間（考え中）に、次の区切りへ向けて1%進める間隔
 const TOOL = 'mcp__omakase__progress'
 const DEFAULT_STEPS: Record<string, number> = { Opus: 15, Haiku: 8, Sonnet: 10 } // 予定の回数が分からないときの仮の値
 const MAX_AUTO = 95 // 自動で進むのは95%まで。100%は作業が終わったとき
@@ -164,7 +164,7 @@ function startTicker($: any) {
         if (creepAcc >= CREEP_MS && now < limit) {
           moved = now + 1
           creepAcc = 0
-        } else if (creepAcc >= 1500 && now >= limit && now < 80) {
+        } else if (creepAcc >= 600 && now >= limit && now < 80) {
           // 区切りに着いたあとも、長く考えている間は止まらず、ゆっくり進める（80%まで）
           moved = now + 1
           creepAcc = 0
