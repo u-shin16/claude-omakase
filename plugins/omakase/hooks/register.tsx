@@ -9,6 +9,7 @@ const BAR_WIDTH = 30
 const TICK_MS = 40 // 表示の更新間隔
 const CREEP_MS = 500 // 道具を使っていない間（考え中）に、次の区切りへ向けて1%進める間隔
 const TOOL = 'mcp__omakase__progress'
+const DEFAULT_STEPS: Record<string, number> = { Opus: 15, Haiku: 8, Sonnet: 10 } // 予定の回数が分からないときの仮の値
 const MAX_AUTO = 95 // 自動で進むのは95%まで。100%は作業が終わったとき
 
 // 道具を使うたびにバーを進める。数字は予定の回数に対する割合なので、実際の進み具合の目安にとどまる
@@ -91,6 +92,32 @@ export const register: Register = (on) => {
     return { result: `バーを出しました（予定${steps}回）` }
   })
 
+  // 返事が流れてくる途中で見つけて、すぐにバーを出す（返事や部下への依頼文が書き終わるのを待たない）
+  //  ・1行目の「Opus（または Haiku）で作業します。」が流れた瞬間に、モデル名つきで出す
+  //  ・最初の道具の呼び出しが始まった瞬間にも出す（書き換え・調べものの開始）
+  on('turn.step', async function* ($, e, next) {
+    let seen = ''
+    let chosen = ''
+    for await (const c of next(e)) {
+      if (cache === null) {
+        if (c.kind === 'text') {
+          seen += c.text
+          const m = seen.match(/(Haiku|Sonnet|Opus)で作業します/)
+          if (m) {
+            chosen = m[1]
+            // Sonnet は会話だけで終わることが多いので、ここでは出さない（最初の道具の開始で出す）
+            if (chosen !== 'Sonnet') {
+              await put($, { target: 0, total: DEFAULT_STEPS[chosen], tools: 0, model: chosen, now: '' })
+            }
+          }
+        } else if (c.kind === 'tool' && c.name !== TOOL) {
+          await put($, { target: 0, total: DEFAULT_STEPS[chosen || 'Sonnet'], tools: 0, model: chosen, now: '' })
+        }
+      }
+      yield c
+    }
+  })
+
   // 道具を使うたびに、その場でバーを進める（モデルの返事を待たない）
   on('tool.call', async ($, e, next) => {
     if (cache !== null && cache.total !== null && e.tool !== TOOL) {
@@ -125,7 +152,7 @@ export const register: Register = (on) => {
     if (model !== '') {
       await put($, {
         target: cache && cache.target !== null ? cache.target : 0,
-        total: cache ? cache.total : null,
+        total: cache && cache.total !== null ? cache.total : DEFAULT_STEPS[model],
         tools: cache ? cache.tools : 0,
         model,
         now: typeof e.description === 'string' ? e.description : '',
