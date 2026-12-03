@@ -15,7 +15,7 @@ export const register: Register = (on) => {
       name: 'progress',
       description: [
         '作業の進み具合（％）と、いまやっていることを、入力欄の上のバーに出す。',
-        '3手以上かかる作業のときだけ呼ぶ。始めに percent=0 と now（これから何をするか）、区切りごとに（多くても合計5回）、最後に percent=100。',
+        'モデルを選んだあと、3手以上かかる作業のときだけ呼ぶ。始めに percent=0 と model（選んだモデル名）と now（これから何をするか）、区切りごとに（多くても合計5回）、最後に percent=100。',
         'percent は残りの手数から見積もった目安でよい。一言で答えられる質問や1手で終わる作業では呼ばない（呼ぶほうが遅くなる）。',
       ].join(' '),
       inputSchema: {
@@ -23,6 +23,7 @@ export const register: Register = (on) => {
         properties: {
           percent: { type: 'integer', minimum: 0, maximum: 100, description: '進み具合の目安（0〜100）' },
           now: { type: 'string', description: 'いまやっていること（20字ほど）' },
+          model: { type: 'string', description: '選んだモデル名（Opus・Haiku・Sonnet）' },
         },
         required: ['percent'],
       },
@@ -52,6 +53,7 @@ export const register: Register = (on) => {
     const { value: cur = null } = await $.state.get(info)
     await $.state.set(info, {
       target: percent,
+      model: typeof e.model === 'string' && e.model ? e.model : cur ? cur.model : '',
       now: typeof e.now === 'string' ? e.now : '',
       tools: cur ? cur.tools : 0,
     })
@@ -68,6 +70,7 @@ export const register: Register = (on) => {
     if (total > 0) {
       await $.state.set(info, {
         target: Math.round((done / total) * 100),
+        model: cur ? cur.model : '',
         now: doing ? doing.activeForm : '',
         tools: cur ? cur.tools : 0,
       })
@@ -80,9 +83,26 @@ export const register: Register = (on) => {
     const { value: cur = null } = await $.state.get(info)
     await $.state.set(info, {
       target: cur ? cur.target : null,
+      model: cur ? cur.model : '',
       now: cur ? cur.now : '',
       tools: (cur ? cur.tools : 0) + 1,
     })
+    return next(e)
+  })
+
+  // 部下（Opus・Haiku）に渡した瞬間が「モデルが選ばれた」とき。ここでバーを出す
+  on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
+    const type = String(e.subagent_type ?? '')
+    const model = /opus/i.test(type) ? 'Opus' : /haiku/i.test(type) ? 'Haiku' : ''
+    if (model !== '') {
+      const { value: cur = null } = await $.state.get(info)
+      await $.state.set(info, {
+        target: cur ? cur.target : null,
+        model,
+        now: typeof e.description === 'string' ? e.description : '',
+        tools: cur ? cur.tools : 0,
+      })
+    }
     return next(e)
   })
 
@@ -97,7 +117,7 @@ export const register: Register = (on) => {
   on('turn.complete', async ($, e, next) => {
     const { value: cur = null } = await $.state.get(info)
     if (cur !== null && cur.target !== null) {
-      await $.state.set(info, { target: 100, now: '完了', tools: cur.tools })
+      await $.state.set(info, { target: 100, model: cur.model, now: '完了', tools: cur.tools })
     }
     return next(e)
   })
@@ -109,14 +129,18 @@ export const register: Register = (on) => {
     }
     const { Text } = $.ui.resolve(e)
     if (cur.target === null) {
-      return <Text dimColor>作業中… 道具を{cur.tools}回使いました</Text>
+      return (
+        <Text dimColor>
+          作業中{cur.model ? ` [${cur.model}]` : ''}… {cur.now ? `${cur.now}（` : '（'}道具を{cur.tools}回使いました）
+        </Text>
+      )
     }
     const { value: pct = 0 } = await $.state.get(shown)
     const filled = Math.round((pct / 100) * BAR_WIDTH)
     // 文字ではなく背景色で塗るので、ブロック同士のすき間が出ず、つながった1本のバーになる
     return (
       <Text>
-        作業{' '}
+        作業{cur.model ? ` [${cur.model}]` : ''}{' '}
         <Text backgroundColor="#3fb950">{' '.repeat(filled)}</Text>
         <Text backgroundColor="#3a3f47">{' '.repeat(BAR_WIDTH - filled)}</Text> {pct}%
         {cur.now ? `  ${cur.now}` : ''}
