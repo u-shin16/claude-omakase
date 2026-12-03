@@ -145,19 +145,26 @@ def set_lang_cli(arg: str) -> None:
 
 
 def setup_context(cfg: dict) -> str:
-    """プランをまだ聞いていないとき、最初に聞かせる指示"""
+    """初回設定。1つずつ聞く：最初に言語（英語で「Your language?」）、そのあとにプラン（選んだ言語で）"""
     me = str(Path(__file__).resolve())
-    asks = []
-    if not cfg.get("plan_set"):
-        asks.append(
-            "プラン：選択肢 Pro／Max 5x／Max 20x／API従量（「残りの使用量を見てモデルを選ぶために使う」と一言添える）。"
-            f"答えをもらったら Bash で python3 \"{me}\" --set-plan pro ／ --set-plan max5 ／ --set-plan max20 ／ --set-plan api のどれか1つを実行して保存する")
     if not cfg.get("lang_set"):
-        asks.append(
-            "言語：選択肢 日本語／English／その他（その他は自由入力）。「返事・バーの説明をこの言語に合わせる」と一言添える。"
-            f"答えをもらったら Bash で python3 \"{me}\" --set-lang 日本語（English や入力された言語名）を実行して保存する")
-    return ("【初回設定】まだ聞いていないことがある。この依頼に答える前に、AskUserQuestion で次を同時に聞くこと。" + "。".join(asks)
-            + "。保存できたら、元の依頼に答える（言語を選んだら、そのあとはその言語で書く）。\n")
+        return (
+            "【初回設定・1つ目：言語】この依頼に答える前に、AskUserQuestion で、まず言語だけを聞くこと。"
+            "質問文は英語で「Your language?」。選択肢は 日本語／English／Other（自由入力。入力された言語名を使う）。プランはまだ聞かない。"
+            f"答えをもらったら Bash で python3 \"{me}\" --set-lang 日本語（English や入力された言語名）を実行して保存する。"
+            "保存できたら、そのあとは選んだ言語ですべて書く。続けて、その言語で次の【プラン】を聞く（質問文も選択肢の説明もその言語に翻訳する）。\n"
+            + plan_ask(me)
+        )
+    return plan_ask(me)
+
+
+def plan_ask(me: str) -> str:
+    return (
+        "【初回設定・2つ目：プラン】AskUserQuestion でプランを聞くこと。選択肢：Pro／Max 5x／Max 20x／API従量（pay-as-you-go）。"
+        "「残りの使用量を見てモデルを選ぶために使う」と一言添える。"
+        f"答えをもらったら Bash で python3 \"{me}\" --set-plan pro ／ --set-plan max5 ／ --set-plan max20 ／ --set-plan api のどれか1つを実行して保存する。"
+        "保存できたら、元の依頼に答える。\n"
+    )
 
 
 def decide_context(plan: str, task_line: bool = False, usage: str = "") -> str:
