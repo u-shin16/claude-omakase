@@ -44,7 +44,7 @@ DONE = (
 
 
 def load_config() -> dict:
-    cfg = {"enabled": True, "plan": "pro", "task_line": True, "plan_set": False}
+    cfg = {"enabled": True, "plan": "pro", "task_line": True, "plan_set": False, "lang": ""}
     try:
         cfg.update(json.loads(CONFIG.read_text()))
     except Exception:
@@ -128,16 +128,36 @@ def usage_context(windows) -> str:
     return "\n【残りの使用量（一番の目的は、利用制限に引っかからないこと）】" + "、".join(parts) + "。" + rule
 
 
-def setup_context() -> str:
+def lang_note(cfg: dict) -> str:
+    lang = cfg.get("lang") or ""
+    if not lang or lang == "日本語":
+        return ""
+    return (f"\n【言語】ユーザーが選んだ言語は「{lang}」。返事・1行目（モデル名を含む1行。例：Working with Sonnet.）・「やること」・"
+            f"progress の now・報告は、すべて{lang}で書く。")
+
+
+def set_lang_cli(arg: str) -> None:
+    cfg = load_config()
+    cfg["lang"] = arg.strip()
+    cfg["lang_set"] = True
+    save_config(cfg)
+    print(f"言語を {arg} に設定しました")
+
+
+def setup_context(cfg: dict) -> str:
     """プランをまだ聞いていないとき、最初に聞かせる指示"""
     me = str(Path(__file__).resolve())
-    return (
-        "【初回設定】まだ、使っているClaudeのプランを聞いていない。この依頼に答える前に、AskUserQuestion でプランを聞くこと"
-        "（選択肢：Pro／Max 5x／Max 20x／API従量。「残りの使用量を見てモデルを選ぶために使う」と一言添える）。"
-        "答えをもらったら、Bashで次のどれか1つを実行して保存する："
-        f"python3 \"{me}\" --set-plan pro ／ --set-plan max5 ／ --set-plan max20 ／ --set-plan api。"
-        "保存できたら、元の依頼に答える。\n"
-    )
+    asks = []
+    if not cfg.get("plan_set"):
+        asks.append(
+            "プラン：選択肢 Pro／Max 5x／Max 20x／API従量（「残りの使用量を見てモデルを選ぶために使う」と一言添える）。"
+            f"答えをもらったら Bash で python3 \"{me}\" --set-plan pro ／ --set-plan max5 ／ --set-plan max20 ／ --set-plan api のどれか1つを実行して保存する")
+    if not cfg.get("lang_set"):
+        asks.append(
+            "言語：選択肢 日本語／English／その他（その他は自由入力）。「返事・バーの説明をこの言語に合わせる」と一言添える。"
+            f"答えをもらったら Bash で python3 \"{me}\" --set-lang 日本語（English や入力された言語名）を実行して保存する")
+    return ("【初回設定】まだ聞いていないことがある。この依頼に答える前に、AskUserQuestion で次を同時に聞くこと。" + "。".join(asks)
+            + "。保存できたら、元の依頼に答える（言語を選んだら、そのあとはその言語で書く）。\n")
 
 
 def decide_context(plan: str, task_line: bool = False, usage: str = "") -> str:
@@ -280,6 +300,9 @@ def is_chitchat(prompt: str) -> bool:
 
 
 def main() -> None:
+    if len(sys.argv) >= 3 and sys.argv[1] == "--set-lang":
+        set_lang_cli(sys.argv[2])
+        return
     if len(sys.argv) >= 3 and sys.argv[1] == "--set-plan":
         set_plan_cli(sys.argv[2].lower())
         return
@@ -295,7 +318,7 @@ def main() -> None:
     if head.startswith("/") or head.startswith("<command-message>") or head.startswith("<command-name>"):
         # スキル・スラッシュコマンド：手順がファイルで決まっているので、モデルは選ばずSonnetのまま作業する。バーは出す
         if load_config()["enabled"]:
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": SKILL_CONTEXT}}, ensure_ascii=False))
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": SKILL_CONTEXT + lang_note(load_config())}}, ensure_ascii=False))
         return
     if head.startswith("<"):
         return  # 部下の報告・完了の知らせ・IDEの通知など、自動で届くメッセージは依頼ではない
@@ -324,8 +347,9 @@ def main() -> None:
     else:
         ctx, how = decide_context(cfg["plan"], cfg.get("task_line", True), usage_context(load_usage())), "Sonnetが判定"
 
-    if not cfg.get("plan_set"):
-        ctx = setup_context() + ctx
+    if not cfg.get("plan_set") or not cfg.get("lang_set"):
+        ctx = setup_context(cfg) + ctx
+    ctx += lang_note(cfg)
     try:
         DATA.mkdir(parents=True, exist_ok=True)
         with LOG.open("a", encoding="utf-8") as f:

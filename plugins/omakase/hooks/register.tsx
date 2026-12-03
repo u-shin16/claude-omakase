@@ -211,7 +211,7 @@ export const register: Register = (on) => {
       if (cache === null) {
         if (c.kind === 'text') {
           seen += c.text
-          const m = seen.match(/(Haiku|Sonnet|Opus)で作業します/)
+          const m = seen.match(/^[^\n]*?(Haiku|Sonnet|Opus)/)
           if (m) {
             chosen = m[1]
             // Sonnet は会話だけで終わることが多いので、ここでは出さない（最初の道具の開始で出す）
