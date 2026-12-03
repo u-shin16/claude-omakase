@@ -148,7 +148,7 @@ WORDS_TEMPLATE = {
     "work": "Work", "done": "Done", "reading": "Reading: {}", "editing": "Editing: {}", "searching": "Searching",
     "researching": "Researching", "delegating": "Delegating", "git": "Running git", "script": "Running a script",
     "fetch": "Fetching from the web", "check": "Checking contents", "command": "Running a command",
-    "matome": "Using Matometokiya", "external": "Using an external tool", "using": "Using {}",
+    "matome": "Using Matometokiya", "newtask": "Reading your new request", "external": "Using an external tool", "using": "Using {}",
     "shown": "Progress bar shown ({} steps planned)", "models_used": "Models used", "main": "Main",
     "worker": "Worker", "running": "workers still running", "approx": "~",
 }
@@ -328,6 +328,11 @@ def set_plan_cli(arg: str) -> None:
     print(f"プランを {PLANS[arg]['label']} に設定しました")
 
 
+FOLLOWUP = (
+    "\n作業中の追加の指示：すでにバーが出ている最中に新しい指示が届いたときは、その指示を読んだらすぐ progress をもう一度呼び、"
+    "steps＝新しい指示を含めた、これからの予定の回数、now＝新しい指示の作業 に直す（バーは戻らず、新しい指示に合わせて進む）。"
+)
+
 SKILL_CONTEXT = (
     "【スキル・コマンドの作業】手順はファイルで決まっているので、モデルは選び直さない。部下にも渡さず、Sonnetのまま自分で作業する。"
     "1行目に「Sonnetで作業します。」と書き、そのあと progress ツールを1回だけ呼んでバーを出す"
@@ -369,7 +374,7 @@ def main() -> None:
     if head.startswith("/") or head.startswith("<command-message>") or head.startswith("<command-name>"):
         # スキル・スラッシュコマンド：手順がファイルで決まっているので、モデルは選ばずSonnetのまま作業する。バーは出す
         if load_config()["enabled"]:
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": SKILL_CONTEXT + lang_note(load_config())}}, ensure_ascii=False))
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": SKILL_CONTEXT + FOLLOWUP + lang_note(load_config())}}, ensure_ascii=False))
         return
     if head.startswith("<"):
         return  # 部下の報告・完了の知らせ・IDEの通知など、自動で届くメッセージは依頼ではない
@@ -400,7 +405,7 @@ def main() -> None:
 
     if not cfg.get("plan_set") or not cfg.get("lang_set"):
         ctx = setup_context(cfg) + ctx
-    ctx += lang_note(cfg)
+    ctx += FOLLOWUP + lang_note(cfg)
     try:
         DATA.mkdir(parents=True, exist_ok=True)
         with LOG.open("a", encoding="utf-8") as f:

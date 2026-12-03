@@ -27,13 +27,13 @@ const JA_WORDS: Record<string, string> = {
   work: '作業', done: '完了', reading: '読んでいる：{}', editing: '書き換えている：{}', searching: '探している',
   researching: '調べている', delegating: '部下に任せている', git: 'Gitを操作している', script: 'スクリプトを動かしている',
   fetch: 'ネットから取っている', check: '中身を確認している', command: 'コマンドを動かしている',
-  matome: 'まとめときやを操作している', external: '外部のツールを使っている', using: '{}を使っている', shown: 'バーを出しました（予定{}回）',
+  matome: 'まとめときやを操作している', newtask: '新しい指示を確認している', external: '外部のツールを使っている', using: '{}を使っている', shown: 'バーを出しました（予定{}回）',
 }
 const EN_WORDS: Record<string, string> = {
   work: 'Work', done: 'Done', reading: 'Reading: {}', editing: 'Editing: {}', searching: 'Searching',
   researching: 'Researching', delegating: 'Delegating', git: 'Running git', script: 'Running a script',
   fetch: 'Fetching from the web', check: 'Checking contents', command: 'Running a command',
-  matome: 'Using Matometokiya', external: 'Using an external tool', using: 'Using {}', shown: 'Progress bar shown ({} steps planned)',
+  matome: 'Using Matometokiya', newtask: 'Reading your new request', external: 'Using an external tool', using: 'Using {}', shown: 'Progress bar shown ({} steps planned)',
 }
 let words: Record<string, string> | null = null // 日本語・英語以外の言語の訳
 const w = (key: string, arg = ''): string => {
@@ -313,6 +313,9 @@ export const register: Register = (on) => {
   on('prompt.submit', async ($, e, next) => {
     if (finished || dismissed) {
       await clearBar($)
+    } else if (cache !== null) {
+      // 作業中に追加の指示が来た：バーの作業名を切り替える（予定の回数と作業名は、モデルが progress で直す）
+      await put($, { ...cache, now: w('newtask') })
     }
     return next(e)
   })
