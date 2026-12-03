@@ -270,7 +270,9 @@ export const register: Register = (on) => {
   on('tool.call', async ($, e, next) => {
     if (cache !== null && cache.total !== null && e.tool !== TOOL) {
       const tools = cache.tools + 1
-      await put($, { ...cache, tools, target: targetOf(tools, cache.total), now: labelOf(e.tool, e as Record<string, unknown>) })
+      // 予定より長引いたときは、予定の回数を自動で増やす（終盤でもないのに95%で止まるのを防ぐ。進み具合は最大でも約75%）
+      const total = tools >= cache.total * 0.75 ? Math.ceil(tools / 0.6) : cache.total
+      await put($, { ...cache, tools, total, target: targetOf(tools, total), now: labelOf(e.tool, e as Record<string, unknown>) })
     }
     return next(e)
   })
