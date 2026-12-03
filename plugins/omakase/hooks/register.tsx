@@ -65,6 +65,45 @@ async function saveUsage($: any) {
   }
 }
 
+// いま使っている道具から、「いまの作業」を短い言葉にする（モデルの返事を待たずに、その場で作る）
+const short = (t: string, n = 22): string => (t.length > n ? `${t.slice(0, n - 1)}…` : t)
+const base = (path: unknown): string => String(path ?? '').split('/').pop() || ''
+
+function labelOf(tool: string, input: Record<string, unknown>): string {
+  switch (tool) {
+    case 'Read':
+      return short(`読んでいる：${base(input.file_path)}`)
+    case 'Edit':
+    case 'Write':
+    case 'NotebookEdit':
+      return short(`書き換えている：${base(input.file_path)}`)
+    case 'Grep':
+    case 'Glob':
+      return '探している'
+    case 'WebFetch':
+    case 'WebSearch':
+      return '調べている'
+    case 'Agent':
+      return short(typeof input.description === 'string' && input.description ? input.description : '部下に任せている')
+    case 'Bash': {
+      // モデルが付けた短い説明があれば、それを使う。なければ、コマンドの種類から
+      if (typeof input.description === 'string' && input.description) {
+        return short(input.description)
+      }
+      const cmd = String(input.command ?? '').trim().split(/\s+/)[0]
+      if (cmd === 'git') return 'Gitを操作している'
+      if (/^python3?$|^node$|^sh$|^bash$/.test(cmd)) return 'スクリプトを動かしている'
+      if (cmd === 'curl') return 'ネットから取っている'
+      if (/^(ls|cat|head|tail|grep|find|sed|awk)$/.test(cmd)) return '中身を確認している'
+      return 'コマンドを動かしている'
+    }
+    default:
+      if (tool.startsWith('mcp__matometokiya')) return 'まとめときやを操作している'
+      if (tool.startsWith('mcp__')) return '外部のツールを使っている'
+      return short(`${tool}を使っている`)
+  }
+}
+
 // 表示する数字を、目標に向かって1%ずつ進める。道具が止まっている間は、次の区切りに向けてゆっくり進める。
 // 途中で止まっても、次のターンの始まりで作り直せるよう、タイマーは取っておく
 let timer: { cancel: () => void } | null = null
@@ -180,7 +219,7 @@ export const register: Register = (on) => {
             }
           }
         } else if (c.kind === 'tool' && c.name !== TOOL) {
-          await put($, { target: 0, total: DEFAULT_STEPS[chosen || 'Sonnet'], tools: 0, model: chosen, now: '' })
+          await put($, { target: 0, total: DEFAULT_STEPS[chosen || 'Sonnet'], tools: 0, model: chosen, now: labelOf(c.name, {}) })
         }
       }
       yield c
@@ -191,7 +230,7 @@ export const register: Register = (on) => {
   on('tool.call', async ($, e, next) => {
     if (cache !== null && cache.total !== null && e.tool !== TOOL) {
       const tools = cache.tools + 1
-      await put($, { ...cache, tools, target: targetOf(tools, cache.total) })
+      await put($, { ...cache, tools, target: targetOf(tools, cache.total), now: labelOf(e.tool, e as Record<string, unknown>) })
     }
     return next(e)
   })
@@ -299,7 +338,9 @@ export const register: Register = (on) => {
           <Text backgroundColor="#3a3f47">{' '.repeat(BAR_WIDTH - filled)}</Text> {pct}%
           {cur.now ? `  ${cur.now}` : ''}
         </Text>
-        <Button key="close" label="×" onPress={() => closeBar($)} />
+        <Button key="close" label="閉じる" onPress={() => closeBar($)}>
+          <Text backgroundColor="#3a3f47"> × </Text>
+        </Button>
       </Box>
     )
   })
