@@ -1,6 +1,6 @@
-export type Progress = {
-  /** 0〜100。モデルが知らせた値。まだ知らせていなければ null */
-  percent: number | null
+export type Info = {
+  /** モデルが知らせた進み具合（0〜100）。まだ知らせていなければ null */
+  target: number | null
   /** いまやっていること */
   now: string
   /** この依頼で使った道具の回数 */
@@ -9,6 +9,6 @@ export type Progress = {
 
 declare module 'claude-code' {
   interface PluginState {
-    omakase: { progress: Progress | null }
+    omakase: { info: Info | null; shown: number }
   }
 }

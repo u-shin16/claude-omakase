@@ -1,10 +1,12 @@
 import type { Register } from 'claude-code'
 
-import type { Progress } from '../types'
+import type { Info } from '../types'
 
-const progress = { plugin: 'omakase', key: 'progress' } as const
+const info = { plugin: 'omakase', key: 'info' } as const
+const shown = { plugin: 'omakase', key: 'shown' } as const
 
-const BAR_WIDTH = 20
+const BAR_WIDTH = 30
+const TICK_MS = 50 // 1%ずつ進める間隔。0→100で約5秒
 const TOOL = 'mcp__omakase__progress'
 
 export const register: Register = (on) => {
@@ -26,31 +28,48 @@ export const register: Register = (on) => {
       },
       isDeferred: false,
     })
+
+    // 表示する数字を、目標に向かって1%ずつ進める。動かすものが無いときは何も書かない
+    $.clock.every(TICK_MS, async () => {
+      const { value: cur = null } = await $.state.get(info)
+      if (cur === null || cur.target === null) {
+        return
+      }
+      const { value: now = 0 } = await $.state.get(shown)
+      if (now < cur.target) {
+        await $.state.set(shown, now + 1)
+      } else if (now > cur.target) {
+        await $.state.set(shown, cur.target)
+      }
+    })
+
     return next(e)
   })
 
-  // モデルが知らせた％をバーに出す
+  // モデルが知らせた％を、目標にする
   on('tool.call', { tool: TOOL }, async ($, e, next) => {
     const percent = Math.max(0, Math.min(100, Math.round(Number(e.percent) || 0)))
-    const { value = null } = await $.state.get(progress)
-    const now = typeof e.now === 'string' ? e.now : ''
-    const value2: Progress = { percent, now, tools: value ? value.tools : 0 }
-    await $.state.set(progress, value2)
+    const { value: cur = null } = await $.state.get(info)
+    await $.state.set(info, {
+      target: percent,
+      now: typeof e.now === 'string' ? e.now : '',
+      tools: cur ? cur.tools : 0,
+    })
     return { result: `進み具合を${percent}%にしました` }
   })
 
-  // 作業リスト（TodoWrite）がある環境では、％が未報告のときだけ完了数から出す
+  // 作業リスト（TodoWrite）がある環境では、完了した項目の割合を目標にする
   on('tool.call', { tool: 'TodoWrite' }, async ($, e, next) => {
     const todos = e.todos
     const total = todos.length
     const done = todos.filter((t) => t.status === 'completed').length
     const doing = todos.find((t) => t.status === 'in_progress')
-    const { value = null } = await $.state.get(progress)
+    const { value: cur = null } = await $.state.get(info)
     if (total > 0) {
-      await $.state.set(progress, {
-        percent: Math.round((done / total) * 100),
+      await $.state.set(info, {
+        target: Math.round((done / total) * 100),
         now: doing ? doing.activeForm : '',
-        tools: value ? value.tools : 0,
+        tools: cur ? cur.tools : 0,
       })
     }
     return next(e)
@@ -58,51 +77,50 @@ export const register: Register = (on) => {
 
   // 道具を使った回数を数える（％が未報告のときの「動いている」表示に使う）
   on('tool.call', async ($, e, next) => {
-    const { value = null } = await $.state.get(progress)
-    await $.state.set(progress, {
-      percent: value ? value.percent : null,
-      now: value ? value.now : '',
-      tools: (value ? value.tools : 0) + 1,
+    const { value: cur = null } = await $.state.get(info)
+    await $.state.set(info, {
+      target: cur ? cur.target : null,
+      now: cur ? cur.now : '',
+      tools: (cur ? cur.tools : 0) + 1,
     })
     return next(e)
   })
 
   // 新しい依頼が来たら前のバーを消す
   on('prompt.submit', async ($, e, next) => {
-    await $.state.set(progress, null)
+    await $.state.set(info, null)
+    await $.state.set(shown, 0)
     return next(e)
   })
 
-  // 作業が終わったら100%にして「完了」を出す（次の依頼で消える）
+  // 作業が終わったら目標を100%にする（数字は1%ずつ追いつく。次の依頼で消える）
   on('turn.complete', async ($, e, next) => {
-    const { value = null } = await $.state.get(progress)
-    if (value !== null && value.percent !== null) {
-      await $.state.set(progress, { percent: 100, now: '完了', tools: value.tools })
+    const { value: cur = null } = await $.state.get(info)
+    if (cur !== null && cur.target !== null) {
+      await $.state.set(info, { target: 100, now: '完了', tools: cur.tools })
     }
     return next(e)
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const { value = null } = await $.state.get(progress)
-    if (value === null || e.props.hasSurvey) {
+    const { value: cur = null } = await $.state.get(info)
+    if (cur === null || e.props.hasSurvey) {
       return next(e)
     }
-    const { Box, Text } = $.ui.resolve(e)
-    if (value.percent === null) {
-      return (
-        <Box>
-          <Text dimColor>作業中… 道具を{value.tools}回使いました</Text>
-        </Box>
-      )
+    const { Text } = $.ui.resolve(e)
+    if (cur.target === null) {
+      return <Text dimColor>作業中… 道具を{cur.tools}回使いました</Text>
     }
-    const filled = Math.round((value.percent / 100) * BAR_WIDTH)
-    const bar = '█'.repeat(filled) + '░'.repeat(BAR_WIDTH - filled)
+    const { value: pct = 0 } = await $.state.get(shown)
+    const filled = Math.round((pct / 100) * BAR_WIDTH)
+    // 文字ではなく背景色で塗るので、ブロック同士のすき間が出ず、つながった1本のバーになる
     return (
-      <Box>
-        <Text>
-          作業 {bar} {value.percent}%{value.now ? `  ${value.now}` : ''}
-        </Text>
-      </Box>
+      <Text>
+        作業{' '}
+        <Text backgroundColor="#3fb950">{' '.repeat(filled)}</Text>
+        <Text backgroundColor="#3a3f47">{' '.repeat(BAR_WIDTH - filled)}</Text> {pct}%
+        {cur.now ? `  ${cur.now}` : ''}
+      </Text>
     )
   })
 }
