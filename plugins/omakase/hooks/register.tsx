@@ -338,8 +338,8 @@ export const register: Register = (on) => {
           <Text backgroundColor="#3a3f47">{' '.repeat(BAR_WIDTH - filled)}</Text> {pct}%
           {cur.now ? `  ${cur.now}` : ''}
         </Text>
-        <Button key="close" label="閉じる" onPress={() => closeBar($)}>
-          <Text backgroundColor="#3a3f47"> × </Text>
+        <Button key="close" label="✗" onPress={() => closeBar($)}>
+          <Text backgroundColor="#3a3f47"> ✗ </Text>
         </Button>
       </Box>
     )
