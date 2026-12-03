@@ -43,7 +43,7 @@ DONE = (
 
 
 def load_config() -> dict:
-    cfg = {"enabled": True, "plan": "pro"}
+    cfg = {"enabled": True, "plan": "pro", "task_line": False}
     try:
         cfg.update(json.loads(CONFIG.read_text()))
     except Exception:
@@ -58,7 +58,14 @@ def save_config(cfg: dict) -> None:
     CONFIG.write_text(json.dumps(cfg, ensure_ascii=False, indent=2))
 
 
-def decide_context(plan: str) -> str:
+def first_lines(task_line: bool, name: str = "") -> str:
+    """返事の書き出しの指示。2行目（やること）は、設定で選んだ人だけ"""
+    head = f"「{name}で作業します。」" if name else "「◯◯で作業します。」（◯◯はモデル名：Haiku・Sonnet・Opus）"
+    one = f"返事の1行目に{head}の1行だけを書く。Lv の番号や理由は書かない。"
+    return one + ("2行目に「やること：何をするか」を書く。" if task_line else "")
+
+
+def decide_context(plan: str, task_line: bool = False) -> str:
     """Sonnetに「中身を読んで自分で選べ」と伝える指示（毎回同じ文）"""
     p = PLANS[plan]
     lv1 = (
@@ -68,7 +75,7 @@ def decide_context(plan: str) -> str:
         if p["lv1"] else ""
     )
     return (
-        "【モデル選び】この依頼の中身を読んで、最初にどのモデルに任せるかを決め、返事の1行目に「◯◯で作業します。」（◯◯はモデル名：Haiku・Sonnet・Opus）の1行だけを書き、2行目に「やること：何をするか」を書くこと。Lv の番号や理由は書かない。"
+        "【モデル選び】この依頼の中身を読んで、最初にどのモデルに任せるかを決め、" + first_lines(task_line) +
         "文の長さや単語ではなく、やることの難しさで決める。\n"
         + lv1 +
         "Lv2 Sonnet：ふつうの作業・質問・文章の直し・短い修正・定例・会話。自分で答える。\n"
@@ -83,13 +90,13 @@ def decide_context(plan: str) -> str:
     )
 
 
-def forced_context(lv: int) -> str:
+def forced_context(lv: int, task_line: bool = False) -> str:
     """#opus などで指定されたとき。Sonnetに判断させず、そのとおりにさせる"""
     name, agent = LEVELS[lv]
     if agent is None:
-        return f"【モデル振り分け】ユーザーが Lv{lv}（{name}）を指定した。部下には渡さず自分で答える。返事の1行目に「{name}で作業します。」、2行目に「やること：何をするか」を書く。"
+        return f"【モデル振り分け】ユーザーが Lv{lv}（{name}）を指定した。部下には渡さず自分で答える。" + first_lines(task_line, name)
     return (
-        f"【モデル振り分け】ユーザーが Lv{lv}（{name}）を指定した。返事の1行目に「{name}で作業します。」、2行目に「やること：何をするか」を書き、"
+        f"【モデル振り分け】ユーザーが Lv{lv}（{name}）を指定した。" + first_lines(task_line, name) +
         f"このターンでは必ず Agentツールで subagent_type=\"{agent}\" に渡す。自分では下調べをしない。" + DONE
     )
 
@@ -140,7 +147,7 @@ def mark_turn_start(session_id) -> None:
 
 def status_text(cfg: dict) -> str:
     st = "オン" if cfg["enabled"] else "オフ（振り分けしない。モデルは /model で選んだまま）"
-    return f"モデル振り分け：{st}／プラン：{PLANS[cfg['plan']]['label']}"
+    return f"モデル振り分け：{st}／プラン：{PLANS[cfg['plan']]['label']}／2行目（やること）：{'あり' if cfg.get('task_line') else 'なし'}"
 
 
 def handle_command(prompt: str):
@@ -153,11 +160,13 @@ def handle_command(prompt: str):
         cfg["enabled"] = True
     elif cmd == "off":
         cfg["enabled"] = False
+    elif cmd == "task" and arg in ("on", "off"):
+        cfg["task_line"] = arg == "on"
     elif cmd == "plan" and arg in PLANS:
         cfg["plan"] = arg
     elif cmd not in ("", "status"):
         return ("使い方：#router on ／ #router off ／ #router（今の状態）／ "
-                "#router plan pro・max5・max20・api")
+                "#router plan pro・max5・max20・api ／ #router task on・off（2行目に「やること」を書くか）")
     save_config(cfg)
     return status_text(cfg)
 
@@ -192,9 +201,9 @@ def main() -> None:
     if m:
         tag = m.group(1)
         lv = {"haiku": 1, "sonnet": 2, "opus": 3}.get(tag) or int(tag[-1])
-        ctx, how = forced_context(lv), f"手動指定 Lv{lv}"
+        ctx, how = forced_context(lv, cfg.get("task_line", False)), f"手動指定 Lv{lv}"
     else:
-        ctx, how = decide_context(cfg["plan"]), "Sonnetが判定"
+        ctx, how = decide_context(cfg["plan"], cfg.get("task_line", False)), "Sonnetが判定"
 
     try:
         DATA.mkdir(parents=True, exist_ok=True)
