@@ -6,58 +6,98 @@ const info = { plugin: 'omakase', key: 'info' } as const
 const shown = { plugin: 'omakase', key: 'shown' } as const
 
 const BAR_WIDTH = 30
-const TICK_MS = 50 // 1%ずつ進める間隔。0→100で約5秒
+const TICK_MS = 40 // 表示の更新間隔
+const CREEP_MS = 500 // 道具を使っていない間（考え中）に、次の区切りへ向けて1%進める間隔
 const TOOL = 'mcp__omakase__progress'
+const MAX_AUTO = 95 // 自動で進むのは95%まで。100%は作業が終わったとき
+
+// 道具を使うたびにバーを進める。数字は予定の回数に対する割合なので、実際の進み具合の目安にとどまる
+const targetOf = (tools: number, total: number): number => Math.min(MAX_AUTO, Math.round((tools / total) * 100))
+
+// 表示の状態はこのモジュールの変数にも持つ（毎回 state を読むと遅いため）。書き込みは state にも反映する
+let cache: Info | null = null
+let now = 0
+let creepAcc = 0
+
+async function put($: any, value: Info | null) {
+  cache = value
+  await $.state.set(info, value)
+}
 
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     await $.tool.register({
       name: 'progress',
       description: [
-        '作業の進み具合（％）と、いまやっていることを、入力欄の上のバーに出す。',
-        'ファイルを書き換える作業や、複数の手順がある作業のときに呼ぶ（ただの会話・質問・ごく短い依頼では呼ばない）。始めに percent=0 と model（選んだモデル名）と now（これから何をするか）、区切りごとに（多くても合計5回）、最後に percent=100。',
-        'percent は残りの手数から見積もった目安でよい。',
+        '作業の進み具合をバーに出す。ファイルを書き換える作業や、複数の手順がある作業のときだけ、モデルを選んだ直後に1回呼ぶ（ただの会話・質問・ごく短い依頼では呼ばない）。',
+        'steps＝これから使う道具（ファイルを読む・書く・コマンドを動かす等）の予定の回数。呼んだあとは、道具を使うたびにバーが自動で進むので、何度も呼ばなくてよい。',
+        '見積もりが大きくずれたときだけ、steps か percent で直す。',
       ].join(' '),
       inputSchema: {
         type: 'object',
         properties: {
-          percent: { type: 'integer', minimum: 0, maximum: 100, description: '進み具合の目安（0〜100）' },
-          now: { type: 'string', description: 'いまやっていること（20字ほど）' },
+          steps: { type: 'integer', minimum: 1, maximum: 60, description: 'これから使う道具の予定の回数' },
           model: { type: 'string', description: '選んだモデル名（Opus・Haiku・Sonnet）' },
+          now: { type: 'string', description: 'いまやっていること（20字ほど）' },
+          percent: { type: 'integer', minimum: 0, maximum: 100, description: '任意。進み具合を直接指定する（見積もりを直すとき）' },
         },
-        required: ['percent'],
+        required: ['steps'],
       },
       isDeferred: false,
     })
 
-    // 表示する数字を、目標に向かって1%ずつ進める。動かすものが無いときは何も書かない
+    // 表示する数字を、目標に向かって1%ずつ進める。道具が止まっている間は、次の区切りに向けてゆっくり進める
     $.clock.every(TICK_MS, async () => {
-      const { value: cur = null } = await $.state.get(info)
+      const cur = cache
       if (cur === null || cur.target === null) {
         return
       }
-      const { value: now = 0 } = await $.state.get(shown)
+      let moved = now
       if (now < cur.target) {
-        await $.state.set(shown, now + 1)
+        moved = now + 1
+        creepAcc = 0
       } else if (now > cur.target) {
-        await $.state.set(shown, cur.target)
+        moved = cur.target
+      } else if (cur.total !== null && cur.target < 100) {
+        creepAcc += TICK_MS
+        const limit = Math.min(MAX_AUTO, targetOf(cur.tools + 1, cur.total)) - 1
+        if (creepAcc >= CREEP_MS && now < limit) {
+          moved = now + 1
+          creepAcc = 0
+        }
+      }
+      if (moved !== now) {
+        now = moved
+        await $.state.set(shown, now)
       }
     })
 
     return next(e)
   })
 
-  // モデルが知らせた％を、目標にする
+  // モデルが知らせた予定の回数（と、直接指定の％）を受け取る
   on('tool.call', { tool: TOOL }, async ($, e, next) => {
-    const percent = Math.max(0, Math.min(100, Math.round(Number(e.percent) || 0)))
-    const { value: cur = null } = await $.state.get(info)
-    await $.state.set(info, {
-      target: percent,
-      model: typeof e.model === 'string' && e.model ? e.model : cur ? cur.model : '',
-      now: typeof e.now === 'string' ? e.now : '',
-      tools: cur ? cur.tools : 0,
+    const steps = Math.max(1, Math.min(60, Math.round(Number(e.steps) || 1)))
+    const tools = cache ? cache.tools : 0
+    const hasPercent = e.percent !== undefined && e.percent !== null
+    const percent = hasPercent ? Math.max(0, Math.min(100, Math.round(Number(e.percent) || 0))) : null
+    await put($, {
+      target: percent !== null ? percent : targetOf(tools, steps),
+      total: steps,
+      tools,
+      model: typeof e.model === 'string' && e.model ? e.model : cache ? cache.model : '',
+      now: typeof e.now === 'string' ? e.now : cache ? cache.now : '',
     })
-    return { result: `進み具合を${percent}%にしました` }
+    return { result: `バーを出しました（予定${steps}回）` }
+  })
+
+  // 道具を使うたびに、その場でバーを進める（モデルの返事を待たない）
+  on('tool.call', async ($, e, next) => {
+    if (cache !== null && cache.total !== null && e.tool !== TOOL) {
+      const tools = cache.tools + 1
+      await put($, { ...cache, tools, target: targetOf(tools, cache.total) })
+    }
+    return next(e)
   })
 
   // 作業リスト（TodoWrite）がある環境では、完了した項目の割合を目標にする
@@ -66,13 +106,13 @@ export const register: Register = (on) => {
     const total = todos.length
     const done = todos.filter((t) => t.status === 'completed').length
     const doing = todos.find((t) => t.status === 'in_progress')
-    const { value: cur = null } = await $.state.get(info)
     if (total > 0) {
-      await $.state.set(info, {
+      await put($, {
         target: Math.round((done / total) * 100),
-        model: cur ? cur.model : '',
+        total: null,
+        tools: cache ? cache.tools : 0,
+        model: cache ? cache.model : '',
         now: doing ? doing.activeForm : '',
-        tools: cur ? cur.tools : 0,
       })
     }
     return next(e)
@@ -83,12 +123,12 @@ export const register: Register = (on) => {
     const type = String(e.subagent_type ?? '')
     const model = /opus/i.test(type) ? 'Opus' : /haiku/i.test(type) ? 'Haiku' : ''
     if (model !== '') {
-      const { value: cur = null } = await $.state.get(info)
-      await $.state.set(info, {
-        target: cur && cur.target !== null ? cur.target : 0,
+      await put($, {
+        target: cache && cache.target !== null ? cache.target : 0,
+        total: cache ? cache.total : null,
+        tools: cache ? cache.tools : 0,
         model,
         now: typeof e.description === 'string' ? e.description : '',
-        tools: cur ? cur.tools : 0,
       })
     }
     return next(e)
@@ -96,29 +136,27 @@ export const register: Register = (on) => {
 
   // 新しい依頼が来たら前のバーを消す
   on('prompt.submit', async ($, e, next) => {
-    await $.state.set(info, null)
+    now = 0
+    creepAcc = 0
+    await put($, null)
     await $.state.set(shown, 0)
     return next(e)
   })
 
   // 作業が終わったら目標を100%にする（数字は1%ずつ追いつく。次の依頼で消える）
   on('turn.complete', async ($, e, next) => {
-    const { value: cur = null } = await $.state.get(info)
-    if (cur !== null && cur.target !== null) {
-      await $.state.set(info, { target: 100, model: cur.model, now: '完了', tools: cur.tools })
+    if (cache !== null && cache.target !== null) {
+      await put($, { ...cache, target: 100, now: '完了' })
     }
     return next(e)
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const { value: cur = null } = await $.state.get(info)
-    if (cur === null || e.props.hasSurvey) {
+    if (cur === null || cur.target === null || e.props.hasSurvey) {
       return next(e)
     }
     const { Text } = $.ui.resolve(e)
-    if (cur.target === null) {
-      return next(e)
-    }
     const { value: pct = 0 } = await $.state.get(shown)
     const filled = Math.round((pct / 100) * BAR_WIDTH)
     // 文字ではなく背景色で塗るので、ブロック同士のすき間が出ず、つながった1本のバーになる
