@@ -19,8 +19,22 @@ def pretty(model: str) -> str:
     return model
 
 
+def is_ja() -> bool:
+    try:
+        lang = json.loads((Path.home() / ".claude" / "omakase" / "config.json").read_text()).get("lang") or ""
+    except Exception:
+        lang = ""
+    return lang == "" or lang.startswith("日本") or lang.lower().startswith("ja")
+
+
+JA = is_ja()
+APPROX = "約" if JA else "~"
+
+
 def fmt(t: int) -> str:
-    return f"{t/10000:.1f}万" if t >= 10000 else f"{t}"
+    if JA:
+        return f"{t/10000:.1f}万" if t >= 10000 else f"{t}"
+    return f"{t/1000:.0f}k" if t >= 1000 else f"{t}"
 
 
 def count(path: Path, since: str, counter: dict) -> None:
@@ -66,7 +80,7 @@ def main() -> None:
     body = {}
     count(main_path, since, body)
     if body:
-        parts.append("本体 " + "・".join(f"{pretty(m)}（約{fmt(t)}）" for m, t in body.items()))
+        parts.append(("本体 " if JA else "Main ") + "・".join(f"{pretty(m)}（{APPROX}{fmt(t)}）" for m, t in body.items()))
 
     sub_dir = main_path.with_suffix("") / "subagents"
     running = False
@@ -76,7 +90,7 @@ def main() -> None:
             count(f, since, c)
             if not c:
                 continue
-            name = "部下"
+            name = "部下" if JA else "Worker"
             try:
                 meta = json.loads(f.with_suffix(".meta.json").read_text())
                 name = meta.get("agentType") or name
@@ -84,13 +98,13 @@ def main() -> None:
                     running = True
             except Exception:
                 pass
-            parts.append(f"{name} " + "・".join(f"{pretty(m)}（約{fmt(t)}）" for m, t in c.items()))
+            parts.append(f"{name} " + "・".join(f"{pretty(m)}（{APPROX}{fmt(t)}）" for m, t in c.items()))
 
     if not parts:
         return
-    msg = "[使ったモデル] " + " ／ ".join(parts)
+    msg = ("[使ったモデル] " if JA else "[Models used] ") + " ／ ".join(parts)
     if running:
-        msg += "（部下はまだ作業中）"
+        msg += "（部下はまだ作業中）" if JA else " (workers still running)"
     print(json.dumps({"systemMessage": msg}, ensure_ascii=False))
 
 

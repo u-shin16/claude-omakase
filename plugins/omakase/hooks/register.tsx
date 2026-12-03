@@ -21,6 +21,8 @@ let now = 0
 let creepAcc = 0
 let mainTurn = '' // 本体（部下ではない）の、いまのターンの id
 let dismissed = false // ×で閉じたか（次の本体のターンまで、出し直さない）
+let ja = true // 画面の言葉：日本語か、それ以外（英語）か
+const tr = (j: string, en: string): string => (ja ? j : en)
 let finished = false // 前のターンが終わって、バーが100%になっているか
 
 async function put($: any, value: Info | null) {
@@ -72,35 +74,35 @@ const base = (path: unknown): string => String(path ?? '').split('/').pop() || '
 function labelOf(tool: string, input: Record<string, unknown>): string {
   switch (tool) {
     case 'Read':
-      return short(`読んでいる：${base(input.file_path)}`)
+      return short(tr(`読んでいる：${base(input.file_path)}`, `Reading: ${base(input.file_path)}`))
     case 'Edit':
     case 'Write':
     case 'NotebookEdit':
-      return short(`書き換えている：${base(input.file_path)}`)
+      return short(tr(`書き換えている：${base(input.file_path)}`, `Editing: ${base(input.file_path)}`))
     case 'Grep':
     case 'Glob':
-      return '探している'
+      return tr('探している', 'Searching')
     case 'WebFetch':
     case 'WebSearch':
-      return '調べている'
+      return tr('調べている', 'Researching')
     case 'Agent':
-      return short(typeof input.description === 'string' && input.description ? input.description : '部下に任せている')
+      return short(typeof input.description === 'string' && input.description ? input.description : tr('部下に任せている', 'Delegating'))
     case 'Bash': {
       // モデルが付けた短い説明があれば、それを使う。なければ、コマンドの種類から
       if (typeof input.description === 'string' && input.description) {
         return short(input.description)
       }
       const cmd = String(input.command ?? '').trim().split(/\s+/)[0]
-      if (cmd === 'git') return 'Gitを操作している'
-      if (/^python3?$|^node$|^sh$|^bash$/.test(cmd)) return 'スクリプトを動かしている'
-      if (cmd === 'curl') return 'ネットから取っている'
-      if (/^(ls|cat|head|tail|grep|find|sed|awk)$/.test(cmd)) return '中身を確認している'
-      return 'コマンドを動かしている'
+      if (cmd === 'git') return tr('Gitを操作している', 'Running git')
+      if (/^python3?$|^node$|^sh$|^bash$/.test(cmd)) return tr('スクリプトを動かしている', 'Running a script')
+      if (cmd === 'curl') return tr('ネットから取っている', 'Fetching from the web')
+      if (/^(ls|cat|head|tail|grep|find|sed|awk)$/.test(cmd)) return tr('中身を確認している', 'Checking contents')
+      return tr('コマンドを動かしている', 'Running a command')
     }
     default:
-      if (tool.startsWith('mcp__matometokiya')) return 'まとめときやを操作している'
-      if (tool.startsWith('mcp__')) return '外部のツールを使っている'
-      return short(`${tool}を使っている`)
+      if (tool.startsWith('mcp__matometokiya')) return tr('まとめときやを操作している', 'Using Matometokiya')
+      if (tool.startsWith('mcp__')) return tr('外部のツールを使っている', 'Using an external tool')
+      return short(tr(`${tool}を使っている`, `Using ${tool}`))
   }
 }
 
@@ -156,6 +158,15 @@ function startTicker($: any) {
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     await saveUsage($)
+    // 導入時に選んだ言語を、設定ファイルから読む（読めない環境では日本語のまま。あとで progress の lang で上書きされる）
+    try {
+      const home = await $.env.get('HOME')
+      const text = await $.fs.read(`${home}/.claude/omakase/config.json`)
+      const lang = String(JSON.parse(String(text)).lang ?? '')
+      ja = lang === '' || lang.startsWith('日本') || lang.toLowerCase().startsWith('ja')
+    } catch {
+      // 読めなければ、そのまま
+    }
     await $.tool.register({
       name: 'progress',
       description: [
@@ -169,6 +180,7 @@ export const register: Register = (on) => {
           steps: { type: 'integer', minimum: 1, maximum: 60, description: 'これから使う道具の予定の回数' },
           model: { type: 'string', description: '選んだモデル名（Opus・Haiku・Sonnet）' },
           now: { type: 'string', description: 'いまやっていること（20字ほど）' },
+          lang: { type: 'string', description: '画面の言葉。日本語なら ja、それ以外は en' },
           percent: { type: 'integer', minimum: 0, maximum: 100, description: '任意。進み具合を直接指定する（見積もりを直すとき）' },
         },
         required: ['steps'],
@@ -183,6 +195,9 @@ export const register: Register = (on) => {
 
   // モデルが知らせた予定の回数（と、直接指定の％）を受け取る
   on('tool.call', { tool: TOOL }, async ($, e, next) => {
+    if (typeof e.lang === 'string' && e.lang) {
+      ja = e.lang.toLowerCase().startsWith('ja')
+    }
     const steps = Math.max(1, Math.min(60, Math.round(Number(e.steps) || 1)))
     const tools = cache ? cache.tools : 0
     // steps は「これから使う回数」。すでに使った分を足して、全体の予定にする
@@ -198,7 +213,7 @@ export const register: Register = (on) => {
       model: typeof e.model === 'string' && e.model ? e.model : cache ? cache.model : '',
       now: typeof e.now === 'string' && e.now ? e.now : cache ? cache.now : '',
     })
-    return { result: `バーを出しました（予定${steps}回）` }
+    return { result: tr(`バーを出しました（予定${steps}回）`, `Progress bar shown (${steps} steps planned)`) }
   })
 
   // 返事が流れてくる途中で見つけて、すぐにバーを出す（返事や部下への依頼文が書き終わるのを待たない）
@@ -298,7 +313,7 @@ export const register: Register = (on) => {
     // 部下の作業が終わっただけでは、100%にしない。本体のターンが終わったときだけ
     if (e.turnId === mainTurn && cache !== null && cache.target !== null) {
       finished = true
-      await put($, { ...cache, target: 100, now: '完了' })
+      await put($, { ...cache, target: 100, now: tr('完了', 'Done') })
     }
     return next(e)
   })
@@ -332,7 +347,7 @@ export const register: Register = (on) => {
     return (
       <Box justifyContent="space-between">
         <Text>
-          作業{cur.model ? ` [${cur.model}]` : ''}{' '}
+          {tr('作業', 'Work')}{cur.model ? ` [${cur.model}]` : ''}{' '}
           <Text backgroundColor="#3fb950">{' '.repeat(filled)}</Text>
           <Text backgroundColor="#3a3f47">{' '.repeat(BAR_WIDTH - filled)}</Text> {pct}%
           {cur.now ? `  ${cur.now}` : ''}

@@ -133,7 +133,7 @@ def lang_note(cfg: dict) -> str:
     if not lang or lang == "日本語":
         return ""
     return (f"\n【言語】ユーザーが選んだ言語は「{lang}」。返事・1行目（モデル名を含む1行。例：Working with Sonnet.）・「やること」・"
-            f"progress の now・報告は、すべて{lang}で書く。")
+            f"progress の now・報告は、すべて{lang}で書く。progress ツールを呼ぶときは lang=\"en\" も渡す（バーの固定の言葉が英語になる）。")
 
 
 def set_lang_cli(arg: str) -> None:
@@ -242,6 +242,9 @@ def mark_turn_start(session_id) -> None:
 
 
 def status_text(cfg: dict) -> str:
+    if cfg.get("lang") and not (cfg["lang"].startswith("日本") or cfg["lang"].lower().startswith("ja")):
+        st = "on" if cfg["enabled"] else "off (no routing; the model stays as chosen with /model)"
+        return f"Model routing: {st} / Plan: {PLANS[cfg['plan']]['label']} / Task line: {'yes' if cfg.get('task_line', True) else 'no'} / Language: {cfg['lang']}"
     st = "オン" if cfg["enabled"] else "オフ（振り分けしない。モデルは /model で選んだまま）"
     return f"モデル振り分け：{st}／プラン：{PLANS[cfg['plan']]['label']}／2行目（やること）：{'あり' if cfg.get('task_line', True) else 'なし'}"
 
@@ -261,9 +264,12 @@ def handle_command(prompt: str):
     elif cmd == "plan" and arg in PLANS:
         cfg["plan"] = arg
         cfg["plan_set"] = True
+    elif cmd == "lang" and m.group(2):
+        cfg["lang"] = m.group(2)
+        cfg["lang_set"] = True
     elif cmd not in ("", "status"):
         return ("使い方：#router on ／ #router off ／ #router（今の状態）／ "
-                "#router plan pro・max5・max20・api ／ #router task on・off（2行目に「やること」を書くか）")
+                "#router plan pro・max5・max20・api ／ #router task on・off（2行目に「やること」を書くか）／ #router lang 日本語・English")
     save_config(cfg)
     return status_text(cfg)
 
