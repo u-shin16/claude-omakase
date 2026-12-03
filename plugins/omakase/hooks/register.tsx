@@ -15,8 +15,8 @@ export const register: Register = (on) => {
       name: 'progress',
       description: [
         '作業の進み具合（％）と、いまやっていることを、入力欄の上のバーに出す。',
-        'モデルを選んだあと、3手以上かかる作業のときだけ呼ぶ。始めに percent=0 と model（選んだモデル名）と now（これから何をするか）、区切りごとに（多くても合計5回）、最後に percent=100。',
-        'percent は残りの手数から見積もった目安でよい。一言で答えられる質問や1手で終わる作業では呼ばない（呼ぶほうが遅くなる）。',
+        'ファイルを書き換える作業や、複数の手順がある作業のときに呼ぶ（ただの会話・質問・ごく短い依頼では呼ばない）。始めに percent=0 と model（選んだモデル名）と now（これから何をするか）、区切りごとに（多くても合計5回）、最後に percent=100。',
+        'percent は残りの手数から見積もった目安でよい。',
       ].join(' '),
       inputSchema: {
         type: 'object',
@@ -78,18 +78,6 @@ export const register: Register = (on) => {
     return next(e)
   })
 
-  // 道具を使った回数を数える（％が未報告のときの「動いている」表示に使う）
-  on('tool.call', async ($, e, next) => {
-    const { value: cur = null } = await $.state.get(info)
-    await $.state.set(info, {
-      target: cur ? cur.target : null,
-      model: cur ? cur.model : '',
-      now: cur ? cur.now : '',
-      tools: (cur ? cur.tools : 0) + 1,
-    })
-    return next(e)
-  })
-
   // 部下（Opus・Haiku）に渡した瞬間が「モデルが選ばれた」とき。ここでバーを出す
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
     const type = String(e.subagent_type ?? '')
@@ -97,7 +85,7 @@ export const register: Register = (on) => {
     if (model !== '') {
       const { value: cur = null } = await $.state.get(info)
       await $.state.set(info, {
-        target: cur ? cur.target : null,
+        target: cur && cur.target !== null ? cur.target : 0,
         model,
         now: typeof e.description === 'string' ? e.description : '',
         tools: cur ? cur.tools : 0,
@@ -129,11 +117,7 @@ export const register: Register = (on) => {
     }
     const { Text } = $.ui.resolve(e)
     if (cur.target === null) {
-      return (
-        <Text dimColor>
-          作業中{cur.model ? ` [${cur.model}]` : ''}… {cur.now ? `${cur.now}（` : '（'}道具を{cur.tools}回使いました）
-        </Text>
-      )
+      return next(e)
     }
     const { value: pct = 0 } = await $.state.get(shown)
     const filled = Math.round((pct / 100) * BAR_WIDTH)
