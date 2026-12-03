@@ -134,9 +134,10 @@ function startTicker($: any) {
         creepAcc = 0
       } else if (now > cur.target) {
         return // バーは戻さない
-      } else if (cur.total !== null && cur.target < 100) {
+      } else if (cur.target < 100) {
         creepAcc += TICK_MS
-        const limit = Math.min(MAX_AUTO, targetOf(cur.tools + 1, cur.total)) - 1
+        // 予定の回数がまだ分からないうちも（考え中でも）止まらず、30%までは進める
+        const limit = cur.total !== null ? Math.max(30, Math.min(MAX_AUTO, targetOf(cur.tools + 1, cur.total)) - 1) : 30
         if (creepAcc >= CREEP_MS && now < limit) {
           moved = now + 1
           creepAcc = 0
