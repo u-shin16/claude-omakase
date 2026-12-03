@@ -342,7 +342,9 @@ export const register: Register = (on) => {
     // 部下の作業が終わっただけでは、100%にしない。本体のターンが終わったときだけ
     if (e.turnId === mainTurn && cache !== null && cache.target !== null) {
       finished = true
+      now = 100 // 終わったら、一気に100%へ飛ばす
       await put($, { ...cache, target: 100, now: w('done') })
+      await $.state.set(shown, 100)
     }
     return next(e)
   })
@@ -370,7 +372,7 @@ export const register: Register = (on) => {
     }
     const { Box, Text, Button } = $.ui.resolve(e)
     const { value: shownNow = 0 } = await $.state.get(shown)
-    const pct = shownNow
+    const pct = cur.now === w('done') ? 100 : shownNow
     const filled = Math.round((pct / 100) * BAR_WIDTH)
     // 文字ではなく背景色で塗るので、ブロック同士のすき間が出ず、つながった1本のバーになる
     return (
