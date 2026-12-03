@@ -25,8 +25,24 @@ async function put($: any, value: Info | null) {
   await $.state.set(info, value)
 }
 
+// 残りの使用量（5時間枠・7日枠）を、振り分けのスクリプトが読めるようにファイルへ書く
+async function saveUsage($: any) {
+  try {
+    const home = await $.env.get('HOME')
+    if (!home) {
+      return
+    }
+    const usage = await $.session.usage()
+    const at = await $.clock.now()
+    await $.fs.write(`${home}/.claude/omakase/usage.json`, JSON.stringify({ at, rateLimits: usage.rateLimits }))
+  } catch {
+    // 使用量が読めない環境（API従量など）では、書かないだけ。バーや振り分けは止めない
+  }
+}
+
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
+    await saveUsage($)
     await $.tool.register({
       name: 'progress',
       description: [
@@ -172,6 +188,7 @@ export const register: Register = (on) => {
 
   // 作業が終わったら目標を100%にする（数字は1%ずつ追いつく。次の依頼で消える）
   on('turn.complete', async ($, e, next) => {
+    await saveUsage($)
     if (cache !== null && cache.target !== null) {
       await put($, { ...cache, target: 100, now: '完了' })
     }

@@ -21,6 +21,7 @@ DATA = Path.home() / ".claude" / "omakase"
 STATE = DATA / "state"
 LOG = DATA / "router.log"
 CONFIG = DATA / "config.json"
+USAGE = DATA / "usage.json"  # バー側のmodが、残りの使用量をここへ書く
 
 LEVELS = {
     1: ("Haiku", "omakase:haiku-worker"),
@@ -43,7 +44,7 @@ DONE = (
 
 
 def load_config() -> dict:
-    cfg = {"enabled": True, "plan": "pro", "task_line": True}
+    cfg = {"enabled": True, "plan": "pro", "task_line": True, "plan_set": False}
     try:
         cfg.update(json.loads(CONFIG.read_text()))
     except Exception:
@@ -65,7 +66,61 @@ def first_lines(task_line: bool, name: str = "") -> str:
     return one + ("2行目に「やること：何をするか」を書く。" if task_line else "")
 
 
-def decide_context(plan: str, task_line: bool = False) -> str:
+
+WINDOW_NAMES = {"five_hour": "5時間枠", "seven_day": "7日枠"}
+
+
+def load_usage():
+    """バー側のmodが書いた、残りの使用量。6時間より古い・読めないときは None"""
+    try:
+        d = json.loads(USAGE.read_text())
+        age = datetime.now().timestamp() - d["at"] / 1000
+        if age > 6 * 3600:
+            return None
+        return [w for w in d.get("rateLimits", []) if w.get("kind") in WINDOW_NAMES]
+    except Exception:
+        return None
+
+
+def usage_context(windows) -> str:
+    """残りの使用量を見て、どのモデルまで使ってよいかをSonnetに伝える文（読める人だけ）"""
+    if not windows:
+        return ""
+    parts = []
+    for w in windows:
+        t = ""
+        try:
+            t = "、" + datetime.fromisoformat(w["resetsAt"].replace("Z", "+00:00")).astimezone().strftime("%m/%d %H:%M") + "にリセット"
+        except Exception:
+            pass
+        parts.append(f"{WINDOW_NAMES[w['kind']]}は{w['percentUsed']:g}%使用{t}")
+    m = max(float(w.get("percentUsed", 0)) for w in windows)
+    if m < 50:
+        rule = "余裕があるので、ふだんどおりに選ぶ。"
+    elif m < 80:
+        rule = "半分を超えているので、Opusは本当に難しい作業だけにする。"
+    elif m < 95:
+        rule = ("残りが少ないので、Opusは使わない。難しい作業もSonnetで進め、読む量の多い作業はHaikuに渡す。"
+                "Opusが必要そうなときは、使用量が高いので使わなかった、とユーザーに一言伝える。")
+    else:
+        rule = ("使い切りそうなので、Opusは使わず、調べものはHaikuに渡し、返事は短くする。"
+                "大きな作業は、始める前にユーザーに確認する。")
+    return "\n【残りの使用量】" + "、".join(parts) + "。" + rule
+
+
+def setup_context() -> str:
+    """プランをまだ聞いていないとき、最初に聞かせる指示"""
+    me = str(Path(__file__).resolve())
+    return (
+        "【初回設定】まだ、使っているClaudeのプランを聞いていない。この依頼に答える前に、AskUserQuestion でプランを聞くこと"
+        "（選択肢：Pro／Max 5x／Max 20x／API従量。「残りの使用量を見てモデルを選ぶために使う」と一言添える）。"
+        "答えをもらったら、Bashで次のどれか1つを実行して保存する："
+        f"python3 \"{me}\" --set-plan pro ／ --set-plan max5 ／ --set-plan max20 ／ --set-plan api。"
+        "保存できたら、元の依頼に答える。\n"
+    )
+
+
+def decide_context(plan: str, task_line: bool = False, usage: str = "") -> str:
     """Sonnetに「中身を読んで自分で選べ」と伝える指示（毎回同じ文）"""
     p = PLANS[plan]
     lv1 = (
@@ -82,7 +137,7 @@ def decide_context(plan: str, task_line: bool = False) -> str:
         "Lv3 Opus：設計・原因が分からないバグ・複数ファイルにわたる実装・セキュリティ・戦略など、本当に頭を使う作業。"
         "自分では下調べをせず、最初の行動で Agentツールの subagent_type=\"omakase:opus-worker\" に渡す。"
         "すでにこの会話で使っていて同じ話題の続きなら、新しく呼ばず SendMessage でその部下に続きを頼む。\n"
-        + p["opus"] + DONE +
+        + p["opus"] + usage + DONE +
         "\n進み具合のバー：中身を読んで、ファイルを書き換える作業や、複数の手順がある作業なら、モデルを選んだ直後（1行目を書いたあと）に "
         "progress ツールを1回だけ呼ぶ（steps＝これから使う道具の予定の回数、model＝選んだモデル名、now＝これから何をするか）。"
         "呼んだあとは、道具を使うたびにバーが自動で進むので、何度も呼ばない（見積もりが大きくずれたときだけ steps で直す）。"
@@ -164,6 +219,7 @@ def handle_command(prompt: str):
         cfg["task_line"] = arg == "on"
     elif cmd == "plan" and arg in PLANS:
         cfg["plan"] = arg
+        cfg["plan_set"] = True
     elif cmd not in ("", "status"):
         return ("使い方：#router on ／ #router off ／ #router（今の状態）／ "
                 "#router plan pro・max5・max20・api ／ #router task on・off（2行目に「やること」を書くか）")
@@ -171,7 +227,22 @@ def handle_command(prompt: str):
     return status_text(cfg)
 
 
+def set_plan_cli(arg: str) -> None:
+    """初回設定で聞いたプランを保存する（Claudeがこのスクリプトを直接呼ぶ）"""
+    cfg = load_config()
+    if arg not in PLANS:
+        print("プランは pro / max5 / max20 / api のどれかです")
+        return
+    cfg["plan"] = arg
+    cfg["plan_set"] = True
+    save_config(cfg)
+    print(f"プランを {PLANS[arg]['label']} に設定しました")
+
+
 def main() -> None:
+    if len(sys.argv) >= 3 and sys.argv[1] == "--set-plan":
+        set_plan_cli(sys.argv[2].lower())
+        return
     try:
         data = json.load(sys.stdin)
     except Exception:
@@ -203,8 +274,10 @@ def main() -> None:
         lv = {"haiku": 1, "sonnet": 2, "opus": 3}.get(tag) or int(tag[-1])
         ctx, how = forced_context(lv, cfg.get("task_line", True)), f"手動指定 Lv{lv}"
     else:
-        ctx, how = decide_context(cfg["plan"], cfg.get("task_line", True)), "Sonnetが判定"
+        ctx, how = decide_context(cfg["plan"], cfg.get("task_line", True), usage_context(load_usage())), "Sonnetが判定"
 
+    if not cfg.get("plan_set"):
+        ctx = setup_context() + ctx
     try:
         DATA.mkdir(parents=True, exist_ok=True)
         with LOG.open("a", encoding="utf-8") as f:
