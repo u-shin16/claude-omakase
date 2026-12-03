@@ -43,7 +43,7 @@ DONE = (
 
 
 def load_config() -> dict:
-    cfg = {"enabled": True, "plan": "pro", "task_line": False}
+    cfg = {"enabled": True, "plan": "pro", "task_line": True}
     try:
         cfg.update(json.loads(CONFIG.read_text()))
     except Exception:
@@ -147,7 +147,7 @@ def mark_turn_start(session_id) -> None:
 
 def status_text(cfg: dict) -> str:
     st = "オン" if cfg["enabled"] else "オフ（振り分けしない。モデルは /model で選んだまま）"
-    return f"モデル振り分け：{st}／プラン：{PLANS[cfg['plan']]['label']}／2行目（やること）：{'あり' if cfg.get('task_line') else 'なし'}"
+    return f"モデル振り分け：{st}／プラン：{PLANS[cfg['plan']]['label']}／2行目（やること）：{'あり' if cfg.get('task_line', True) else 'なし'}"
 
 
 def handle_command(prompt: str):
@@ -201,9 +201,9 @@ def main() -> None:
     if m:
         tag = m.group(1)
         lv = {"haiku": 1, "sonnet": 2, "opus": 3}.get(tag) or int(tag[-1])
-        ctx, how = forced_context(lv, cfg.get("task_line", False)), f"手動指定 Lv{lv}"
+        ctx, how = forced_context(lv, cfg.get("task_line", True)), f"手動指定 Lv{lv}"
     else:
-        ctx, how = decide_context(cfg["plan"], cfg.get("task_line", False)), "Sonnetが判定"
+        ctx, how = decide_context(cfg["plan"], cfg.get("task_line", True)), "Sonnetが判定"
 
     try:
         DATA.mkdir(parents=True, exist_ok=True)
