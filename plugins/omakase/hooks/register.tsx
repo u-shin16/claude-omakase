@@ -151,9 +151,21 @@ export const register: Register = (on) => {
     return next(e)
   })
 
-  // バーを動かすための道具の呼び出し行と結果は、会話の中に出さない（バーが見えれば十分なため）
-  on('ui.render', { component: 'ToolUse' }, ($, e, next) => (e.props.tool === TOOL ? null : next(e)))
-  on('ui.render', { component: 'ToolResult' }, ($, e, next) => (e.props.tool === TOOL ? null : next(e)))
+  // バーを動かすための道具の呼び出し行と結果は、会話の中に出さない（高さ0の箱で置き換える）
+  on('ui.render', { component: 'ToolUse' }, ($, e, next) => {
+    if (e.props.tool !== TOOL) {
+      return next(e)
+    }
+    const { Box } = $.ui.resolve(e)
+    return <Box height={0} />
+  })
+  on('ui.render', { component: 'ToolResult' }, ($, e, next) => {
+    if (e.props.tool !== TOOL) {
+      return next(e)
+    }
+    const { Box } = $.ui.resolve(e)
+    return <Box height={0} />
+  })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const { value: cur = null } = await $.state.get(info)
