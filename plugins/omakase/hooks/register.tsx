@@ -20,11 +20,34 @@ let cache: Info | null = null
 let now = 0
 let creepAcc = 0
 let mainTurn = '' // 本体（部下ではない）の、いまのターンの id
+let dismissed = false // ×で閉じたか（次の本体のターンまで、出し直さない）
 let finished = false // 前のターンが終わって、バーが100%になっているか
 
 async function put($: any, value: Info | null) {
+  if (dismissed && value !== null) {
+    return
+  }
   cache = value
   await $.state.set(info, value)
+}
+
+// バツボタン：バーを閉じる。同じ作業の間は出し直さない
+async function closeBar($: any) {
+  dismissed = true
+  now = 0
+  creepAcc = 0
+  await put($, null)
+  await $.state.set(shown, 0)
+}
+
+// 次の作業が始まったとき：前のバーを消し、閉じた印も外す
+async function clearBar($: any) {
+  dismissed = false
+  finished = false
+  now = 0
+  creepAcc = 0
+  await put($, null)
+  await $.state.set(shown, 0)
 }
 
 // 残りの使用量（5時間枠・7日枠）を、振り分けのスクリプトが読めるようにファイルへ書く
@@ -207,6 +230,14 @@ export const register: Register = (on) => {
     return next(e)
   })
 
+  // 前の作業が終わっているなら、次の依頼を送った瞬間に消す（作業中の追加の指示では消さない）
+  on('prompt.submit', async ($, e, next) => {
+    if (finished || dismissed) {
+      await clearBar($)
+    }
+    return next(e)
+  })
+
   // 新しい作業のまとまり（ターン）が始まったときだけ、前のバーを消す。
   // ・部下（Opus・Haiku）の作業も turn.start を出すので、部下の分では消さない（消すと 0 と 1 を繰り返す）
   // ・作業中に追加の指示が来ても、前のターンが終わっていなければ、同じ作業の続きとして消さない
@@ -215,12 +246,8 @@ export const register: Register = (on) => {
       mainTurn = e.turnId
       startTicker($)
     }
-    if (e.agentId === undefined && (finished || cache === null)) {
-      finished = false
-      now = 0
-      creepAcc = 0
-      await put($, null)
-      await $.state.set(shown, 0)
+    if (e.agentId === undefined && (finished || cache === null || dismissed)) {
+      await clearBar($)
     }
     return next(e)
   })
@@ -259,18 +286,21 @@ export const register: Register = (on) => {
     if (cur === null || cur.target === null || e.props.hasSurvey) {
       return next(e)
     }
-    const { Text } = $.ui.resolve(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
     const { value: shownNow = 0 } = await $.state.get(shown)
     const pct = cur.now === '完了' ? 100 : shownNow
     const filled = Math.round((pct / 100) * BAR_WIDTH)
     // 文字ではなく背景色で塗るので、ブロック同士のすき間が出ず、つながった1本のバーになる
     return (
-      <Text>
-        作業{cur.model ? ` [${cur.model}]` : ''}{' '}
-        <Text backgroundColor="#3fb950">{' '.repeat(filled)}</Text>
-        <Text backgroundColor="#3a3f47">{' '.repeat(BAR_WIDTH - filled)}</Text> {pct}%
-        {cur.now ? `  ${cur.now}` : ''}
-      </Text>
+      <Box justifyContent="space-between">
+        <Text>
+          作業{cur.model ? ` [${cur.model}]` : ''}{' '}
+          <Text backgroundColor="#3fb950">{' '.repeat(filled)}</Text>
+          <Text backgroundColor="#3a3f47">{' '.repeat(BAR_WIDTH - filled)}</Text> {pct}%
+          {cur.now ? `  ${cur.now}` : ''}
+        </Text>
+        <Button key="close" label="×" onPress={() => closeBar($)} />
+      </Box>
     )
   })
 }
