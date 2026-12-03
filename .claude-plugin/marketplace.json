@@ -1,0 +1,16 @@
+{
+  "name": "omakase",
+  "owner": {
+    "name": "u-shin16"
+  },
+  "plugins": [
+    {
+      "name": "omakase",
+      "source": "./plugins/omakase",
+      "description": "依頼の難しさでモデルを自動で振り分け（Haiku/Sonnet/Opus）、作業の進み具合を入力欄の上のバーに出す"
+    }
+  ],
+  "metadata": {
+    "description": "Claude Code用。依頼の難しさでモデルを自動で振り分け、作業の進み具合をバーで出す"
+  }
+}

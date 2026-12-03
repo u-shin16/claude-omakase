@@ -1,0 +1,7 @@
+{
+  "name": "omakase",
+  "version": "0.1.0",
+  "description": "依頼の難しさでモデルを自動で振り分け、作業の進み具合をバーで出す",
+  "author": { "name": "u-shin16" },
+  "license": "MIT"
+}
