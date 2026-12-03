@@ -42,6 +42,54 @@ async function saveUsage($: any) {
   }
 }
 
+// 表示する数字を、目標に向かって1%ずつ進める。道具が止まっている間は、次の区切りに向けてゆっくり進める。
+// 途中で止まっても、次のターンの始まりで作り直せるよう、タイマーは取っておく
+let timer: { cancel: () => void } | null = null
+
+function startTicker($: any) {
+  if (timer !== null) {
+    timer.cancel()
+  }
+  timer = $.clock.every(TICK_MS, async () => {
+    try {
+      // モジュールが読み込み直されて変数が消えていたら、state から取り戻す
+      if (cache === null) {
+        const { value: saved = null } = await $.state.get(info)
+        if (saved === null) {
+          return
+        }
+        cache = saved
+        const { value: shownNow = 0 } = await $.state.get(shown)
+        now = shownNow
+      }
+      const cur = cache
+      if (cur === null || cur.target === null) {
+        return
+      }
+      let moved = now
+      if (now < cur.target) {
+        moved = now + 1
+        creepAcc = 0
+      } else if (now > cur.target) {
+        return // バーは戻さない
+      } else if (cur.total !== null && cur.target < 100) {
+        creepAcc += TICK_MS
+        const limit = Math.min(MAX_AUTO, targetOf(cur.tools + 1, cur.total)) - 1
+        if (creepAcc >= CREEP_MS && now < limit) {
+          moved = now + 1
+          creepAcc = 0
+        }
+      }
+      if (moved !== now) {
+        now = moved
+        await $.state.set(shown, now)
+      }
+    } catch {
+      // 1回の失敗で止まらないようにする
+    }
+  })
+}
+
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     await saveUsage($)
@@ -65,31 +113,7 @@ export const register: Register = (on) => {
       isDeferred: false,
     })
 
-    // 表示する数字を、目標に向かって1%ずつ進める。道具が止まっている間は、次の区切りに向けてゆっくり進める
-    $.clock.every(TICK_MS, async () => {
-      const cur = cache
-      if (cur === null || cur.target === null) {
-        return
-      }
-      let moved = now
-      if (now < cur.target) {
-        moved = now + 1
-        creepAcc = 0
-      } else if (now > cur.target) {
-        return // バーは戻さない
-      } else if (cur.total !== null && cur.target < 100) {
-        creepAcc += TICK_MS
-        const limit = Math.min(MAX_AUTO, targetOf(cur.tools + 1, cur.total)) - 1
-        if (creepAcc >= CREEP_MS && now < limit) {
-          moved = now + 1
-          creepAcc = 0
-        }
-      }
-      if (moved !== now) {
-        now = moved
-        await $.state.set(shown, now)
-      }
-    })
+    startTicker($)
 
     return next(e)
   })
@@ -189,6 +213,7 @@ export const register: Register = (on) => {
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       mainTurn = e.turnId
+      startTicker($)
     }
     if (e.agentId === undefined && (finished || cache === null)) {
       finished = false
@@ -206,7 +231,9 @@ export const register: Register = (on) => {
     // 部下の作業が終わっただけでは、100%にしない。本体のターンが終わったときだけ
     if (e.turnId === mainTurn && cache !== null && cache.target !== null) {
       finished = true
+      now = 100
       await put($, { ...cache, target: 100, now: '完了' })
+      await $.state.set(shown, 100)
     }
     return next(e)
   })
@@ -233,7 +260,8 @@ export const register: Register = (on) => {
       return next(e)
     }
     const { Text } = $.ui.resolve(e)
-    const { value: pct = 0 } = await $.state.get(shown)
+    const { value: shownNow = 0 } = await $.state.get(shown)
+    const pct = cur.now === '完了' ? 100 : shownNow
     const filled = Math.round((pct / 100) * BAR_WIDTH)
     // 文字ではなく背景色で塗るので、ブロック同士のすき間が出ず、つながった1本のバーになる
     return (
