@@ -19,6 +19,8 @@ const targetOf = (tools: number, total: number): number => Math.min(MAX_AUTO, Ma
 let cache: Info | null = null
 let now = 0
 let creepAcc = 0
+let mainTurn = '' // 本体（部下ではない）の、いまのターンの id
+let finished = false // 前のターンが終わって、バーが100%になっているか
 
 async function put($: any, value: Info | null) {
   cache = value
@@ -181,20 +183,29 @@ export const register: Register = (on) => {
     return next(e)
   })
 
-  // 新しいターン（作業のまとまり）が始まったときだけ、前のバーを消す。
-  // 作業中に追加の指示が来ても、同じターンの続きなので、バーは消さない
+  // 新しい作業のまとまり（ターン）が始まったときだけ、前のバーを消す。
+  // ・部下（Opus・Haiku）の作業も turn.start を出すので、部下の分では消さない（消すと 0 と 1 を繰り返す）
+  // ・作業中に追加の指示が来ても、前のターンが終わっていなければ、同じ作業の続きとして消さない
   on('turn.start', async ($, e, next) => {
-    now = 0
-    creepAcc = 0
-    await put($, null)
-    await $.state.set(shown, 0)
+    if (e.agentId === undefined) {
+      mainTurn = e.turnId
+    }
+    if (e.agentId === undefined && (finished || cache === null)) {
+      finished = false
+      now = 0
+      creepAcc = 0
+      await put($, null)
+      await $.state.set(shown, 0)
+    }
     return next(e)
   })
 
   // 作業が終わったら目標を100%にする（数字は1%ずつ追いつく。次の依頼で消える）
   on('turn.complete', async ($, e, next) => {
     await saveUsage($)
-    if (cache !== null && cache.target !== null) {
+    // 部下の作業が終わっただけでは、100%にしない。本体のターンが終わったときだけ
+    if (e.turnId === mainTurn && cache !== null && cache.target !== null) {
+      finished = true
       await put($, { ...cache, target: 100, now: '完了' })
     }
     return next(e)
