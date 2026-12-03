@@ -47,6 +47,10 @@ async function put($: any, value: Info | null) {
   if (dismissed && value !== null) {
     return
   }
+  // 作業が終わるまでは、どこから指定されても95%まで。100%は終わったときだけ
+  if (value !== null && value.target !== null && !finished && value.target > MAX_AUTO) {
+    value = { ...value, target: MAX_AUTO }
+  }
   cache = value
   await $.state.set(info, value)
 }
