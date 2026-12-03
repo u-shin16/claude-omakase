@@ -74,7 +74,7 @@ export const register: Register = (on) => {
         moved = now + 1
         creepAcc = 0
       } else if (now > cur.target) {
-        moved = cur.target
+        return // バーは戻さない
       } else if (cur.total !== null && cur.target < 100) {
         creepAcc += TICK_MS
         const limit = Math.min(MAX_AUTO, targetOf(cur.tools + 1, cur.total)) - 1
@@ -96,14 +96,18 @@ export const register: Register = (on) => {
   on('tool.call', { tool: TOOL }, async ($, e, next) => {
     const steps = Math.max(1, Math.min(60, Math.round(Number(e.steps) || 1)))
     const tools = cache ? cache.tools : 0
+    // steps は「これから使う回数」。すでに使った分を足して、全体の予定にする
+    const total = tools + steps
     const hasPercent = e.percent !== undefined && e.percent !== null
     const percent = hasPercent ? Math.max(0, Math.min(100, Math.round(Number(e.percent) || 0))) : null
+    const wanted = percent !== null ? percent : targetOf(tools, total)
     await put($, {
-      target: percent !== null ? percent : targetOf(tools, steps),
-      total: steps,
+      // バーは戻らない。追加の指示で見積もり直しても、いまより低くはしない
+      target: Math.max(cache && cache.target !== null ? cache.target : 0, wanted),
+      total,
       tools,
       model: typeof e.model === 'string' && e.model ? e.model : cache ? cache.model : '',
-      now: typeof e.now === 'string' ? e.now : cache ? cache.now : '',
+      now: typeof e.now === 'string' && e.now ? e.now : cache ? cache.now : '',
     })
     return { result: `バーを出しました（予定${steps}回）` }
   })
@@ -177,8 +181,9 @@ export const register: Register = (on) => {
     return next(e)
   })
 
-  // 新しい依頼が来たら前のバーを消す
-  on('prompt.submit', async ($, e, next) => {
+  // 新しいターン（作業のまとまり）が始まったときだけ、前のバーを消す。
+  // 作業中に追加の指示が来ても、同じターンの続きなので、バーは消さない
+  on('turn.start', async ($, e, next) => {
     now = 0
     creepAcc = 0
     await put($, null)
